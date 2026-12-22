@@ -1,0 +1,29 @@
+{
+  "title": "UniFi Doorbell",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Skonfiguruj dzwonek",
+        "description": "Wybierz główną kamerę i głośnik tego samego dzwonka G4 Doorbell Pro PoE w UniFi Protect. Osoby z dostępem do podglądu kamery i sterowania głośnikiem mogą rozmawiać do dwóch minut na połączenie. Home Assistant przesyła głos do dzwonka w sieci lokalnej przez nieszyfrowany protokół RTP.",
+        "data": {
+          "camera": "Kamera główna",
+          "speaker": "Głośnik dzwonka"
+        }
+      },
+      "reconfigure": {
+        "title": "Zmień dzwonek",
+        "description": "Wybierz główną kamerę i głośnik tego samego dzwonka G4 Doorbell Pro PoE. Zapisanie innej pary zakończy trwającą rozmowę. Odśwież otwarte panele, aby korzystać z nowego dzwonka.",
+        "data": {
+          "camera": "Kamera główna",
+          "speaker": "Głośnik dzwonka"
+        }
+      }
+    },
+    "error": {
+      "invalid_pair": "Wybierz włączone encje kamery i głośnika tego samego dzwonka G4 Doorbell Pro PoE. Obie muszą należeć do tej samej integracji UniFi Protect."
+    },
+    "abort": {
+      "single_instance_allowed": "Dzwonek jest już skonfigurowany. Możesz go zmienić w ustawieniach integracji."
+    }
+  }
+}

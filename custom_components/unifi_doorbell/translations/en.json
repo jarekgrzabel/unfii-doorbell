@@ -1,0 +1,29 @@
+{
+  "title": "UniFi Doorbell",
+  "config": {
+    "step": {
+      "user": {
+        "title": "Set up your doorbell",
+        "description": "Choose the main camera and speaker of the same G4 Doorbell Pro PoE in UniFi Protect. Users who can view the camera and control the speaker can talk for up to two minutes per call. Home Assistant sends voice to the doorbell over unencrypted RTP on your local network.",
+        "data": {
+          "camera": "Main camera",
+          "speaker": "Doorbell speaker"
+        }
+      },
+      "reconfigure": {
+        "title": "Change the doorbell",
+        "description": "Choose the main camera and speaker of the same G4 Doorbell Pro PoE. Saving a different pair ends any active call. Reload open dashboards to use the new selection.",
+        "data": {
+          "camera": "Main camera",
+          "speaker": "Doorbell speaker"
+        }
+      }
+    },
+    "error": {
+      "invalid_pair": "Choose an enabled camera and speaker from the same G4 Doorbell Pro PoE. Both entities must belong to the same UniFi Protect integration."
+    },
+    "abort": {
+      "single_instance_allowed": "One doorbell is already configured. Use Reconfigure to change it."
+    }
+  }
+}
