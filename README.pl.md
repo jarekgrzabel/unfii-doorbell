@@ -52,6 +52,23 @@ W HA włącz encję **zdarzenia naciśnięcia dzwonka** z integracji UniFi Prote
 
 Korzystajcie z osobnych kont HA. Na wspólnym panelu możesz zalogować się jako osobny użytkownik **Tablet** z dostępem do podglądu kamery i sterowania głośnikiem. Rozmowy odebrane bezpośrednio w aplikacji Protect są dla integracji niewidoczne.
 
+## Powiadomienia na telefonach
+
+Powiadomienia są **domyślnie wyłączone**. Włącz encję dzwonienia w UniFi Protect i zezwól aplikacji Home Assistant na powiadomienia na każdym telefonie. Aby uniknąć duplikatów, wyłącz w dotychczasowych automatyzacjach akcje wysyłające te same alerty.
+
+1. Otwórz **Ustawienia → Urządzenia i usługi → UniFi Doorbell → Konfiguruj**.
+2. Wybierz jeden lub więcej zaufanych telefonów (`mobile_app_*`) z dostępem do karty. Wpisz lokalną ścieżkę widoku, np. `/lovelace/doorbell`. Pomiń adres serwera i parametry zapytania.
+3. Wybierz język polski lub angielski. Zdjęcie z kamery jest domyślnie wyłączone. Aplikacja pobiera je po uwierzytelnieniu w HA. Integracja nie tworzy publicznej kopii zdjęcia. Zdjęcie może pojawić się na ekranie blokady.
+4. Zapisz ustawienia. Zmiany działają bez przeładowania integracji. Aby wyłączyć powiadomienia, odznacz wszystkie telefony i zapisz.
+
+Naciśnij dzwonek, żeby sprawdzić działanie. Rozwiń powiadomienie i w razie potrzeby odblokuj telefon. **Podgląd** otwiera kartę bez dźwięku. **Odbierz** otwiera kartę i po załadowaniu strumienia wyróżnia przycisk **Rozmawiaj**. Dotknij go, żeby włączyć mikrofon.
+
+Gdy HA wyśle pierwsze pakiety dźwięku z telefonu lub tabletu, w powiadomieniu pojawi się imię odbierającego z konta HA, jeśli jest dostępne. Po rozłączeniu imię zastąpi komunikat o zakończeniu rozmowy. Jeśli przez 45 sekund nikt nie odbierze w HA, zobaczysz informację o nieodebranym połączeniu. Każdy wpis integracji używa [jednego tagu powiadomień](https://companion.home-assistant.io/docs/notifications/notifications-basic/#replacing). Dostarczenie i zastąpienie alertu zależą od urządzenia. Bieżący stan sprawdzisz na karcie.
+
+### Apple Watch
+
+Na sparowanym iPhonie włącz [klonowanie powiadomień](https://support.apple.com/pl-pl/108369) Home Assistanta. Gdy iPhone jest zablokowany lub uśpiony, alert zwykle trafia na odblokowany zegarek. Gdy iPhone jest odblokowany, alert trafia na telefon. [Przyciski w powiadomieniach](https://companion.home-assistant.io/docs/notifications/actionable-notifications/) wymagają [aplikacji HA na zegarku](https://companion.home-assistant.io/docs/apple-watch/). Wyświetlenie zdjęcia i otwarcie karty na telefonie z poziomu zegarka nie są gwarantowane. **Rozmawiać można przez kartę na telefonie lub tablecie.** Integracja nie obsługuje rozmów głosowych na Apple Watch.
+
 ## Opcje karty
 
 Podstaw własne identyfikatory encji i adres widoku. Pomiń niepotrzebne opcje.
@@ -67,17 +84,17 @@ back_path: /lovelace/overview
 - `source` pozwala wskazać typ urządzenia `tablet`, `phone` lub `browser`, gdy HA nie podaje imienia. We wspólnym widoku pomiń tę opcję.
 - `ring` jest przydatne wyłącznie w wersjach 0.1.x. Nowsze wersje automatycznie rozpoznają włączoną encję dzwonienia.
 
-Odebranie rozmowy nie otwiera bramy. Powiadomienia na telefon, wybudzanie tabletu i otwieranie widoku po naciśnięciu dzwonka wymagają osobnych automatyzacji.
+Odebranie rozmowy nie otwiera bramy. Powiadomienia na telefonach działają niezależnie od tabletu. Wybudzanie tabletu i automatyczne otwieranie widoku po naciśnięciu dzwonka nadal wymagają osobnych automatyzacji.
 
-## Aktualizacja do 0.3.0
+## Aktualizacja do 0.4.0
 
-- **Z wersji 0.2.x** — Pobierz aktualizację w HACS i odśwież całą stronę HA na każdym urządzeniu. Nowa karta może działać z poprzednim modułem do najbliższego planowanego restartu Core. HACS może pokazywać oczekujący restart. Nowe kontrole w konfiguratorze i pełna diagnostyka po stronie HA wymagają uruchomienia modułu 0.3.0. Przy przejściu z 0.1.x uruchom ponownie Core, aby włączyć wspólny status rozmowy.
-- **Jeżeli aplikacja nadal wyświetla starą kartę** — Użyj typu `custom:unifi-doorbell-live`. Tylko w razie potrzeby ustaw adres modułu JavaScript w zasobach dashboardu na `/unifi_doorbell/unifi-doorbell-live.js?v=0.3.0`. Jeśli zasób dodano już ręcznie, zmień jego adres bez tworzenia duplikatu. Odśwież każdą aplikację. Kiedy nowy moduł serwerowy zacznie ładować kartę automatycznie, usuń dodatkowy ręczny wpis.
+- **Z wcześniejszych wersji** — Pobierz aktualizację w HACS, uruchom ponownie Core i odśwież całą stronę HA na każdym urządzeniu. **Powiadomienia wymagają modułu serwerowego 0.4.0.** Jeśli odkładasz restart, skonfiguruj je po uruchomieniu Core z nową wersją.
+- **Jeżeli aplikacja nadal wyświetla starą kartę** — Użyj typu `custom:unifi-doorbell-live`. Tylko w razie potrzeby ustaw adres modułu JavaScript w zasobach dashboardu na `/unifi_doorbell/unifi-doorbell-live.js?v=0.4.0`. Jeśli zasób dodano już ręcznie, zmień jego adres bez tworzenia duplikatu. Odśwież każdą aplikację. Kiedy nowy moduł serwerowy zacznie ładować kartę automatycznie, usuń dodatkowy ręczny wpis.
 - **Zmiany samej karty zgodne z działającym modułem** — Od wersji 0.2.2 możesz przeładować samą integrację UniFi Doorbell w **Ustawienia → Urządzenia i usługi** i odświeżyć stronę HA. Poczekaj na zakończenie rozmowy. Zmiany w kodzie Pythona zaczną działać po restarcie Core.
 
 ## Prywatność i pomoc
 
-Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.3.0 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
+Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.4.0 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
 
 Rozłączenie, ukrycie karty lub utrata połączenia kończy nadawanie. Rozmowa trwa do dwóch minut. HA zamyka sesję po czterech sekundach bez ramek dźwięku.
 

@@ -2,17 +2,28 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import probatio
 
 from homeassistant.components.camera import StreamType, get_camera_from_entity_id
-from homeassistant.config_entries import ConfigFlow
+from homeassistant.config_entries import ConfigFlow, OptionsFlow
+from homeassistant.core import callback
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
-from homeassistant.helpers.selector import BooleanSelector, EntitySelector, EntitySelectorConfig
+from homeassistant.helpers.selector import (
+    BooleanSelector,
+    EntitySelector,
+    EntitySelectorConfig,
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+)
 
 from .const import DOMAIN
+from .notifications import valid_dashboard_path
 from .targets import (
     CAMERA_ID,
     PROTECT,
@@ -91,6 +102,12 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
 
     VERSION = 1
 
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        """Phone settings take effect on the next ring without a reload."""
+        return DoorbellOptionsFlow()
+
     async def async_step_user(
         self, user_input: dict[str, str] | None = None
     ) -> ConfigFlowResult:
@@ -167,3 +184,56 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
             return self._validate_pair(allow_preview=(user_input or {}).get("allow_preview", False))
         except TargetUnavailable as err:
             return self.async_abort(reason=str(err))
+
+
+class DoorbellOptionsFlow(OptionsFlow):
+    """Opt in to doorbell notifications on selected Companion App devices."""
+
+    async def async_step_init(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Recheck the available targets when the user submits the form."""
+        services = sorted(
+            name for name in self.hass.services.async_services().get("notify", {})
+            if name.startswith("mobile_app_") and name != "mobile_app_"
+        )
+        language = "pl" if self.hass.config.language == "pl" else "en"
+        errors: dict[str, str] = {}
+        values = self.config_entry.options if user_input is None else user_input
+        selected = list(dict.fromkeys(values.get("notify_services", [])))
+        available = [name for name in selected if name in services]
+        if available != selected:
+            errors["notify_services"] = "phone_unavailable"
+
+        if user_input is not None:
+            path = user_input.get("dashboard_path", "").strip()
+            if (selected or path) and not valid_dashboard_path(path):
+                errors["dashboard_path"] = "invalid_dashboard_path"
+            if not errors:
+                return self.async_create_entry(data={
+                    "notify_services": selected,
+                    "dashboard_path": path,
+                    "notify_image": user_input.get("notify_image", False),
+                    "notify_language": user_input.get("notify_language", language),
+                })
+
+        schema = probatio.Schema({
+            probatio.Optional("notify_services", default=list): SelectSelector(
+                SelectSelectorConfig(options=services, multiple=True, mode=SelectSelectorMode.LIST)
+            ),
+            probatio.Optional("dashboard_path"): TextSelector(),
+            probatio.Optional("notify_image", default=False): BooleanSelector(),
+            probatio.Required("notify_language", default=language): SelectSelector(
+                SelectSelectorConfig(options=[
+                    SelectOptionDict(value="pl", label="Polski"),
+                    SelectOptionDict(value="en", label="English"),
+                ])
+            ),
+        })
+        return self.async_show_form(
+            step_id="init",
+            data_schema=self.add_suggested_values_to_schema(
+                schema, {**values, "notify_services": available}
+            ),
+            errors=errors,
+        )

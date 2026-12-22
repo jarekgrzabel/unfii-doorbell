@@ -74,7 +74,8 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.ring = NS(entity_id="event.bell", **fields)
         registry = {self.camera.id: self.camera, self.speaker.id: self.speaker, "device": self.device,
                     self.ring.entity_id: self.ring}
-        self.entry = MagicMock(data={"camera_id": self.camera.id, "speaker_id": self.speaker.id})
+        self.entry = MagicMock(entry_id="bell", options={},
+                               data={"camera_id": self.camera.id, "speaker_id": self.speaker.id})
         self.hass = NS(
             config_entries=NS(async_get_entry=lambda _: entry),
             registry=NS(async_get=registry.get),
@@ -106,6 +107,159 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         await app.start(self.hass, self.conn, {"id": 1, "type": "unifi_doorbell/start",
                                               "camera": "camera.entry", **kwargs})
         return self.bridge.token
+
+    def enable_push(self, **options):
+        self.entry.options = {
+            "notify_services": ["mobile_app_one", "mobile_app_two"],
+            "dashboard_path": "/lovelace/doorbell",
+            "notify_image": True, "notify_language": "pl", **options,
+        }
+        self.hass.services = NS(has_service=MagicMock(return_value=True), async_call=AsyncMock())
+        self.entry.async_create_background_task.side_effect = (
+            lambda hass, coro, name, **kwargs: asyncio.create_task(coro)
+        )
+        self.addCleanup(self.bridge.notifications.shutdown)
+        return self.hass.services.async_call
+
+    async def delivered(self):
+        await asyncio.gather(*self.bridge.notifications._workers.values())
+        return [call.args[2] for call in self.hass.services.async_call.await_args_list]
+
+    async def test_smart_notifications_on_both_phones(self):
+        push = self.enable_push()
+        self.press(self.ring_event())
+        self.press(self.ring_event())
+        second = self.ring_event()
+        second.data["new_state"].attributes["event_id"] = "new-press"
+        self.press(second)
+        initial = await self.delivered()
+        self.assertEqual(len(initial), 2)
+        self.assertEqual({c.args[1] for c in push.await_args_list}, {"mobile_app_one", "mobile_app_two"})
+        for item in initial:
+            data = item["data"]
+            self.assertEqual(data["entity_id"], "camera.entry")
+            self.assertEqual(data["image"], "/api/camera_proxy/camera.entry")
+            self.assertEqual([a["title"] for a in data["actions"]], ["Odbierz", "Podgląd"])
+            self.assertEqual([a["uri"] for a in data["actions"]],
+                             [f"/lovelace/doorbell?unifi_doorbell={k}" for k in ("answer", "preview")])
+            self.assertTrue(all(a["action"] == "URI" and a["authenticationRequired"]
+                                for a in data["actions"]))
+            self.assertEqual(data["url"], data["actions"][1]["uri"])
+            self.assertEqual(data["ttl"], 45)
+            self.assertTrue(data["apns_headers"]["apns-expiration"].isdecimal())
+        self.caller.assert_not_called()
+        token = await self.begin(source="tablet")
+        self.assertEqual(len(await self.delivered()), 2)
+        for _ in range(2):
+            app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
+        active = (await self.delivered())[2:]
+        self.assertEqual(len(active), 2)
+        for item in active:
+            self.assertIn("Alex", item["message"])
+            self.assertNotIn("Example", item["message"])
+            self.assertEqual(item["data"]["push"]["sound"], "none")
+            self.assertEqual([a["title"] for a in item["data"]["actions"]], ["Podgląd"])
+        app.stop(self.hass, self.conn, {"id": 3, "session": token})
+        all_messages = await self.delivered()
+        self.assertEqual(len(all_messages), 6)
+        self.assertEqual(len({m["data"]["tag"] for m in all_messages}), 1)
+        for item in all_messages[4:]:
+            self.assertNotIn("Alex", str(item))
+            self.assertNotIn("image", item["data"])
+            self.assertEqual(item["message"], "Rozmowa zakończona.")
+        self.assertNotIn(token, repr(all_messages))
+        self.assertFalse(any(c.args[0] != "notify" for c in push.await_args_list))
+
+    async def test_push_is_opt_in_and_manual_calls_stay_private(self):
+        self.press(self.ring_event())
+        self.entry.async_create_background_task.assert_not_called()
+        self.bridge.calls._expire()
+        push = self.enable_push()
+        token = await self.begin(source="phone")
+        app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
+        app.stop(self.hass, self.conn, {"id": 3, "session": token})
+        self.press(self.ring_event(kind="motion"))
+        await self.delivered()
+        push.assert_not_awaited()
+
+    async def test_missing_service_no_photo_call_failure_and_timeout(self):
+        self.enable_push(notify_language="en", notify_image=False,
+                         notify_services=["mobile_app_one", "mobile_app_one", "mobile_app_lost", "email"])
+        self.hass.services.has_service.side_effect = lambda domain, service: service != "mobile_app_lost"
+        with self.assertLogs("test_doorbell.notifications", level="WARNING"):
+            self.press(self.ring_event())
+            ringing, = await self.delivered()
+        self.assertNotIn("entity_id", ringing["data"])
+        self.assertNotIn("image", ringing["data"])
+        self.assertEqual(ringing["data"]["actions"][0]["title"], "Answer")
+        self.caller.side_effect = OSError()
+        await self.begin()
+        self.assertEqual(len(await self.delivered()), 1)
+        self.entry.options["notify_services"] = ["mobile_app_one"]
+        self.bridge.calls._expire()
+        first, missed = await self.delivered()
+        self.assertIn("Missed", missed["message"])
+        self.assertEqual(first["data"]["tag"], missed["data"]["tag"])
+        self.assertNotIn("Answer", repr(missed))
+
+    async def test_one_phone_cannot_delay_another_or_replay_stale_status(self):
+        push = self.enable_push()
+        release = asyncio.Event()
+        messages = {"mobile_app_one": [], "mobile_app_two": []}
+
+        async def hold_first(domain, service, payload, **kwargs):
+            if service == "mobile_app_one":
+                await release.wait()
+            messages[service].append(payload["message"])
+
+        push.side_effect = hold_first
+        self.press(self.ring_event())
+        await asyncio.sleep(0)
+        self.assertEqual(len(messages["mobile_app_two"]), 1)
+        token = await self.begin()
+        app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
+        await asyncio.sleep(0)
+        app.stop(self.hass, self.conn, {"id": 3, "session": token})
+        release.set()
+        await self.delivered()
+        self.assertEqual(len(messages["mobile_app_two"]), 3)
+        self.assertEqual(len(messages["mobile_app_one"]), 2)
+        self.assertNotIn("Alex", repr(messages["mobile_app_one"]))
+        self.assertEqual(messages["mobile_app_one"][-1], messages["mobile_app_two"][-1])
+
+    async def test_disable_and_unload_stop_delivery(self):
+        push = self.enable_push()
+        self.press(self.ring_event())
+        self.entry.options = {}
+        await self.delivered()
+        push.assert_not_awaited()
+        self.bridge.calls._expire()
+        push = self.enable_push()
+        other = self.ring_event()
+        other.data["new_state"].attributes["event_id"] = "another"
+        self.press(other)
+        await app.async_unload_entry(self.hass, self.entry)
+        await asyncio.sleep(0)
+        push.assert_not_awaited()
+
+    async def test_notification_errors_private_and_isolated(self):
+        push = self.enable_push()
+        push.side_effect = OSError("private push token")
+        with self.assertLogs("test_doorbell.notifications", level="WARNING") as logs:
+            self.press(self.ring_event())
+            await self.delivered()
+        self.assertEqual(push.await_count, 2)
+        self.assertNotIn("private push token", repr(logs.output))
+        self.assertEqual(self.bridge.calls.snapshot()["state"], "ringing")
+        self.assertIsNotNone(await self.begin())
+
+    def test_notification_links_are_local(self):
+        valid = app.notifications.valid_dashboard_path
+        for path in ("/lovelace/0", "/my-doorbell/live_1", "/entry/"):
+            self.assertTrue(valid(path))
+        for path in ("", None, "//bad", "https://bad", "/admin?x", "/api/webhook", "/a#b",
+                     "/local/files", "/foo/%2f", "/foo/..", "/a//b", "/data\\evil", "/x\ny"):
+            self.assertFalse(valid(path))
 
     async def test_no_contact_from_status(self):
         app.status(self.hass, self.conn, {"id": 1, "type": "unifi_doorbell/status"})

@@ -54,6 +54,23 @@ Enable the Protect **ring event** entity on the same doorbell to see incoming ri
 
 Use separate HA accounts for each person. For a shared wall panel, sign in with a dedicated HA user named **Tablet** and grant camera read and speaker control permissions. Calls answered directly in the Protect app are outside this integration.
 
+## Phone notifications
+
+Notifications are **off by default**. Enable the Protect ring event and allow Home Assistant Companion App notifications on each phone. To avoid duplicates, disable any existing automation actions that send the same alert.
+
+1. Open **Settings → Devices & services → UniFi Doorbell → Configure**.
+2. Select one or more trusted phones (`mobile_app_*`) with access to the card. Enter the local view path, such as `/lovelace/doorbell`, without the server address or query parameters.
+3. Choose English or Polish. The optional camera preview is off by default. The app uses authenticated HA camera access without creating a public snapshot. The image may appear on the lock screen.
+4. Save. Changes apply without reloading the integration. Clear all phone selections and save to turn alerts off.
+
+Ring the doorbell to test. Expand the notification and unlock your phone if prompted. **Preview** opens the card silently. **Answer** opens the card and highlights **Talk** once the stream is ready. Tap **Talk** to enable the microphone.
+
+Once HA sends the first audio packets from a phone or tablet, the alert shows the speaker's first name from their HA account, if available. The name disappears when the call ends. If nobody answers in HA within 45 seconds, the alert shows a missed call. Each integration entry reuses [one notification tag](https://companion.home-assistant.io/docs/notifications/notifications-basic/#replacing). Delivery and replacement depend on the device. Check the card for live status.
+
+### Apple Watch
+
+Enable [notification mirroring](https://support.apple.com/en-us/108369) for Home Assistant on the paired iPhone. Alerts usually go to an unlocked watch when the iPhone is locked or asleep, and to the iPhone when it is unlocked. Install the [HA watch app](https://companion.home-assistant.io/docs/apple-watch/) for [notification actions](https://companion.home-assistant.io/docs/notifications/actionable-notifications/). Photos and opening the card on the phone from the watch are not guaranteed. **Two-way audio requires the card on a phone or tablet.** This integration has no voice client on Apple Watch.
+
 ## Optional controls
 
 Replace the example IDs with your own. Omit settings you do not use.
@@ -69,17 +86,17 @@ back_path: /lovelace/overview
 - `source` overrides the device type with `tablet`, `phone` or `browser` when HA has no usable account name. Omit this on shared views.
 - `ring` is a fallback for 0.1.x only. Current versions detect the enabled ring event automatically.
 
-Answering leaves the gate untouched. Push notifications, tablet wake-up and navigation on a ring require separate automations.
+Answering leaves the gate untouched. Phone notifications work independently of the tablet. Waking the tablet and opening the view automatically on a ring still require separate automations.
 
-## Upgrading to 0.3.0
+## Upgrading to 0.4.0
 
-- **From 0.2.x** — Download the update in HACS and fully reload the HA page on each device. The new card can run with your previous backend until the next planned Core restart. HACS may show a pending restart. The new setup checks and full server diagnostics require the 0.3.0 backend. From 0.1.x, restart Core to enable shared status.
-- **If an older card persists** — Use `custom:unifi-doorbell-live`. Only if needed, set the dashboard JavaScript module URL to `/unifi_doorbell/unifi-doorbell-live.js?v=0.3.0`. Update any existing manual resource in place to avoid duplicates. Reload each client. Once the new backend loads the card automatically, remove the extra manual entry.
+- **From earlier versions** — Download the update in HACS, restart Core and fully reload the HA page on each device. **Notifications require the 0.4.0 backend.** If you defer the restart, set up notifications after Core starts with the new version.
+- **If an older card persists** — Use `custom:unifi-doorbell-live`. Only if needed, set the dashboard JavaScript module URL to `/unifi_doorbell/unifi-doorbell-live.js?v=0.4.0`. Update any existing manual resource in place to avoid duplicates. Reload each client. Once the new backend loads the card automatically, remove the extra manual entry.
 - **Compatible card-only updates** — With backend 0.2.2 or newer, reload just UniFi Doorbell under **Settings → Devices & services**, then refresh the HA page. Wait for calls to finish first. Changes to Python code take effect at the next Core restart.
 
 ## Privacy and support
 
-The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.3.0 keeps no audio recordings or call history and leaves Protect recording settings unchanged. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
+The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.4.0 keeps no audio recordings or call history and leaves Protect recording settings unchanged. Your device may retain notifications. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
 
 Hanging up, hiding the card or disconnecting stops transmission. Calls last up to two minutes. HA closes a voice session after four seconds without audio frames.
 

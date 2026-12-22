@@ -19,7 +19,8 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dis
 from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 
 from .calls import CallState
-from .const import DOMAIN, VERSION
+from .const import DOMAIN, MAX_DURATION, VERSION
+from .notifications import DoorbellNotifications
 from .targets import (
     PROTECT, TargetUnavailable, resolve_entities, resolve_target, supports_talkback,
 )
@@ -28,7 +29,6 @@ from .transport import Sender
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 FRONTEND = Path(__file__).parent / "frontend"
 CARD_FILE = "unifi-doorbell-live.js"
-MAX_DURATION = 120
 IDLE_TIMEOUT = 4
 CALL_CHANGED = f"{DOMAIN}_call_changed"
 
@@ -86,10 +86,16 @@ def _permitted(conn, camera, speaker) -> bool:
 class Intercom:
     """One pending or active call. Everything runs on the HA event loop."""
 
-    def __init__(self, hass, data, card_url):
-        self.data = data
+    def __init__(self, hass, entry, card_url):
+        self.data = entry.data
         self.card_url = card_url
-        self.calls = CallState(lambda: async_dispatcher_send(hass, CALL_CHANGED))
+        self.notifications = DoorbellNotifications(hass, entry)
+
+        def changed():
+            async_dispatcher_send(hass, CALL_CHANGED)
+            self.notifications.update(self.calls.snapshot())
+
+        self.calls = CallState(changed)
         self.entities = None
         self.owner = None
         self.token = None
@@ -148,10 +154,11 @@ async def async_setup_entry(hass, entry):
     card_url = await hass.async_add_executor_job(_card_url)
     if DOMAIN in hass.data:
         return False
-    bridge = hass.data[DOMAIN] = Intercom(hass, entry.data, card_url)
+    bridge = hass.data[DOMAIN] = Intercom(hass, entry, card_url)
 
     @callback
     def shutdown(_event):
+        bridge.notifications.shutdown()
         bridge.close()
         bridge.calls.shutdown()
 
@@ -165,6 +172,7 @@ async def async_setup_entry(hass, entry):
 async def async_unload_entry(hass, entry):
     """Close the microphone route before removing the card from new pages."""
     bridge = hass.data[DOMAIN]
+    bridge.notifications.shutdown()
     bridge.close()
     bridge.calls.shutdown()
     hass.data.pop(DOMAIN)

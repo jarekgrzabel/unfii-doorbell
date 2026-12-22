@@ -16,7 +16,13 @@ function setup(config = { gate }, previous) {
   const services = [], requests = [], nodes = {}, timers = [];
   const elem = selector => nodes[selector] ??= {
     disabled: false, hidden: ["#notice", "#gate", "#back"].includes(selector), muted: true,
-    textContent: "", style: {}, classList: { toggle() {}, add() {}, remove() {} },
+    textContent: "", style: {}, classList: {
+      values: new Set(),
+      add(name) { this.values.add(name); },
+      remove(name) { this.values.delete(name); },
+      toggle(name, on) { if (on) this.add(name); else this.remove(name); },
+      contains(name) { return this.values.has(name); },
+    },
     querySelector: child => elem(selector + " " + child), setAttribute() {},
     replaceChildren(...children) { this.children = children; },
     play: async () => {},
@@ -38,7 +44,12 @@ function setup(config = { gate }, previous) {
       if (!t.dead && now >= t.at) { t.dead = true; t.cb(); }
     }
   }
+  const browser = new EventTarget();
   const context = {
+    URLSearchParams, location: { search: "" },
+    addEventListener: browser.addEventListener.bind(browser),
+    removeEventListener: browser.removeEventListener.bind(browser),
+    dispatchEvent: browser.dispatchEvent.bind(browser),
     customCards: previous ? [{ type: legacyTag, name: "UniFi Doorbell" }] : [],
     customElements: {
       get: tag => definitions.get(tag),
@@ -51,7 +62,7 @@ function setup(config = { gate }, previous) {
     HTMLElement: class {
       attachShadow() { return this.shadowRoot = { querySelector: elem, querySelectorAll: () => labels }; }
     },
-    document: { hidden: false },
+    document: Object.assign(new EventTarget(), { hidden: false }),
     Date: { now: () => now, parse: Date.parse },
     setTimeout: schedule, clearTimeout: cancel, setInterval: schedule, clearInterval: cancel,
     isSecureContext: true, btoa,
@@ -101,6 +112,84 @@ function setup(config = { gate }, previous) {
   }
   return { card, audio, services, requests, nodes, labels, elem, advance, context, stream };
 }
+
+test("Answer deep link waits for live audio and a trusted local tap", async () => {
+  const { card, context, elem, services, requests, audio } = setup();
+  context.location.search = "?kiosk=1&unifi_doorbell=answer";
+  const original = card.h.callWS;
+  card.h.callWS = async msg => msg.type === "unifi_doorbell/status"
+    ? { ready: true, camera, call: { state: "ringing" } } : original(msg);
+  card.h.connection = { async subscribeMessage() { return async () => {}; } };
+  card.receive = () => {
+    card.rx = { live: false, stream: { getAudioTracks: () => [{ readyState: "live" }], getTracks: () => [] } };
+  };
+  card.isConnected = true;
+  card.connectedCallback();
+  await flush();
+  assert.match(elem("#answerHint").textContent, /live stream/);
+  assert.equal(elem("#call").disabled, true);
+  assert.equal(elem("#call").classList.contains("answer"), false);
+  card.rx.live = true;
+  card.buttons();
+  assert.match(elem("#answerHint").textContent, /Tap Talk.*microphone/);
+  assert.equal(elem("#call").classList.contains("answer"), true);
+  card.hass = { ...card.h, language: "pl" };
+  assert.match(elem("#answerHint").textContent, /Rozmawiaj.*mikrofon/);
+  elem("#call").onclick({ isTrusted: false });
+  assert.equal(audio.requests, 0);
+  assert.equal(card.video.muted, true);
+  assert.equal(requests.length, 0);
+  assert.equal(services.length, 0);
+  elem("#call").onclick({ isTrusted: true });
+  await flush();
+  assert.equal(audio.requests, 1);
+  assert.equal(requests[0].type, "unifi_doorbell/start");
+  assert.equal(elem("#answerHint").textContent, "");
+  assert.equal(elem("#call").classList.contains("answer"), false);
+  card.disconnectedCallback();
+});
+
+test("SPA notification links only highlight a pending ring and never invoke a device", () => {
+  const { card, context, elem, stream, services, requests, audio } = setup();
+  stream();
+  card.setCall({ state: "ringing" });
+  card.connectedCallback();
+  const navigate = (action, event = "location-changed") => {
+    context.location.search = "?unifi_doorbell=" + action;
+    context.dispatchEvent(new Event(event));
+  };
+  for (const action of ["preview", "open", "answer", "preview", "answer"]) {
+    navigate(action);
+    assert.equal(elem("#call").classList.contains("answer"), action === "answer");
+  }
+  card.setCall({ state: "connecting" });
+  assert.equal(elem("#answerHint").textContent, "");
+  assert.equal(elem("#call").disabled, true);
+  card.setCall({ state: "active", name: "Sam" });
+  navigate("answer", "popstate");
+  assert.equal(elem("#answerHint").textContent, "");
+  assert.equal(elem("#callState").textContent, "Talking now · Sam");
+  assert.equal(elem("#call").disabled, true);
+  card.setCall({ state: "ended" });
+  navigate("answer");
+  assert.equal(elem("#callState").textContent, "No active call");
+  assert.equal(elem("#answerHint").textContent, "");
+  card.setCall({ state: "ringing" });
+  assert.equal(elem("#answerHint").textContent, "");
+  navigate("answer", "popstate");
+  assert.match(elem("#answerHint").textContent, /Tap Talk/);
+  card.run.rtcFailed = true;
+  card.buttons();
+  assert.equal(elem("#answerHint").textContent, "");
+  assert.equal(card.video.muted, true);
+  assert.equal(audio.requests, 0);
+  assert.equal(services.length, 0);
+  assert.equal(requests.length, 0);
+  card.disconnectedCallback();
+  card.buttons = () => assert.fail("route listener remained after disconnect");
+  navigate("answer");
+  navigate("preview", "popstate");
+});
 
 test("a cached legacy element cannot block live status or duplicate the card picker entry", () => {
   class PreviousDoorbell {}

@@ -44,5 +44,28 @@
       "api_unavailable": "The UniFi Protect public API cannot access this doorbell. Check the API key and camera access in the official UniFi Protect integration.",
       "talkback_missing": "The Protect client in HA lacks the talkback method. Check your HA Core and UniFi Protect integration versions."
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Doorbell notifications",
+        "description": "Choose trusted phones with access to the doorbell dashboard, camera and speaker. Answer opens the card on the phone. Tap Talk to turn on the microphone.",
+        "data": {
+          "notify_services": "Phones",
+          "dashboard_path": "Doorbell dashboard path",
+          "notify_image": "Show a camera image in the notification",
+          "notify_language": "Notification language"
+        },
+        "data_description": {
+          "notify_services": "Clear all selections to turn notifications off. If a phone is missing, open the Home Assistant Companion App on it and allow notifications.",
+          "dashboard_path": "For example, /lovelace/doorbell. Enter the path to the view with the card, without the server address or query parameters.",
+          "notify_image": "The visitor's image may appear on the lock screen and a paired watch."
+        }
+      }
+    },
+    "error": {
+      "phone_unavailable": "A selected phone is no longer available. Check the list before saving.",
+      "invalid_dashboard_path": "Enter a local dashboard path starting with a single slash, such as /lovelace/doorbell."
+    }
   }
 }

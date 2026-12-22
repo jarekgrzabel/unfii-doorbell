@@ -44,6 +44,9 @@ ha-icon{--mdc-icon-size:24px;flex-shrink:0}
 .buttons button{flex:1}
 #back{font-size:.9em;padding:8px 13px;min-height:42px}
 #call{background:var(--mint);color:#082923;font-weight:650}
+#call.answer{box-shadow:0 0 0 2px #0b1521,0 0 0 4px var(--mint)}
+#answerHint{margin-top:10px;color:var(--mint);font-weight:600}
+#answerHint:empty,#answerHint:not(:empty)+#info:not(.error){display:none}
 #call.end,#confirm{background:#c9444c;color:white}
 #listen.active{background:#345e86}
 .gate{color:#94cfff;--mdc-icon-size:30px}
@@ -110,8 +113,9 @@ aside{gap:8px}
     </div>
     <div class="buttons">
       <button id="listen" disabled><ha-icon></ha-icon><span></span></button>
-      <button id="call" disabled><ha-icon></ha-icon><span></span></button>
+      <button id="call" aria-describedby="answerHint" disabled><ha-icon></ha-icon><span></span></button>
     </div>
+    <p id="answerHint" role="status" aria-atomic="true"></p>
     <p id="info" role="status"></p>
   </section>
   <aside>
@@ -169,6 +173,8 @@ aside{gap:8px}
     listen: ["Listen", "Odsłuch"],
     mute: ["Mute", "Wycisz odsłuch"],
     talk: ["Talk", "Rozmawiaj"],
+    answerWait: ["When the live stream is ready, tap Talk.", "Gdy podgląd będzie gotowy, dotknij „Rozmawiaj”."],
+    answerNow: ["Tap Talk to answer and turn on the microphone.", "Dotknij „Rozmawiaj”, aby odebrać i włączyć mikrofon."],
     end: ["End call", "Zakończ"],
     mic: ["Microphone", "Mikrofon"],
     off: ["Off", "Wyłączony"],
@@ -264,6 +270,13 @@ aside{gap:8px}
       this.el = selector => this.shadowRoot.querySelector(selector);
       this.video = this.el("video");
       this.visibility = () => document.hidden ? this.leave() : this.launch();
+      // Notification links are display hints only. HA supplies the live call
+      // state, and a trusted tap on the card is still needed for the mic.
+      this.navigation = () => {
+        const params = new URLSearchParams(window.location.search);
+        this.answerRequested = params.get("unifi_doorbell") === "answer";
+        this.buttons();
+      };
       this.el("#back").onclick = () => {
         if (!this.config?.back_path) return;
         this.leave();
@@ -328,12 +341,17 @@ aside{gap:8px}
 
     connectedCallback() {
       document.addEventListener("visibilitychange", this.visibility);
+      window.addEventListener("location-changed", this.navigation);
+      window.addEventListener("popstate", this.navigation);
+      this.navigation();
       this.updateRing();
       this.launch();
     }
 
     disconnectedCallback() {
       document.removeEventListener("visibilitychange", this.visibility);
+      window.removeEventListener("location-changed", this.navigation);
+      window.removeEventListener("popstate", this.navigation);
       this.leave();
     }
 
@@ -763,6 +781,20 @@ aside{gap:8px}
       const input = run.input || (this.hasCapture || !window.isSecureContext ? "micUntested" : "noCapture");
       show("Mic", input, input === "micOk" ? "ok" : ["micUntested", "checking"].includes(input) ? "" : "warn");
       show("Send", run.output || "sendUntested", run.output === "forwarded" ? "ok" : run.output ? "warn" : "");
+      return issue;
+    }
+
+    answerPrompt(issue) {
+      const state = this.call?.state;
+      if (state === "idle" || state === "active" || (this.mic && !this.mic.test)) {
+        this.answerRequested = false;
+      }
+      const call = this.el("#call");
+      const show = this.answerRequested && state === "ringing" && !this.mic && !issue;
+      call.classList.toggle("answer", !!show && !call.disabled);
+      const hint = this.el("#answerHint");
+      const text = show ? this.t(call.disabled ? "answerWait" : "answerNow") : "";
+      if (hint.textContent !== text) hint.textContent = text;
     }
 
     buttons() {
@@ -780,7 +812,8 @@ aside{gap:8px}
       button("call", talking ? "end" : this.occupied ? "inUse" : "talk", talking ? "phone-hangup" : "phone",
         !talking && (this.occupied || !audio || !this.rx?.live || !this.ready || testing));
       this.el("#call").classList.toggle("end", talking);
-      this.diagnostics();
+      const issue = this.diagnostics();
+      this.answerPrompt(issue);
       button("test", testing ? "stopTest" : "test", "waveform", talking || !this.capable);
     }
 

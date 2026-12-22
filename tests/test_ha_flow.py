@@ -114,6 +114,73 @@ class ConfigFlowTests(unittest.TestCase):
 
 
 @unittest.skipUnless(find_spec("homeassistant"), "Requires Home Assistant Core")
+class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        from custom_components.unifi_doorbell.config_flow import UniFiDoorbellConfigFlow
+
+        self.entry = SimpleNamespace(entry_id="doorbell", options={})
+        self.assertTrue(UniFiDoorbellConfigFlow.async_supports_options_flow(self.entry))
+        self.flow = UniFiDoorbellConfigFlow.async_get_options_flow(self.entry)
+        self.flow.handler = self.entry.entry_id
+        self.services = {"notify": dict.fromkeys(("mobile_app_one", "mobile_app_two", "email", "notify"))}
+        self.flow.hass = SimpleNamespace(
+            config=SimpleNamespace(language="pl"),
+            config_entries=SimpleNamespace(async_get_known_entry=MagicMock(return_value=self.entry)),
+            services=SimpleNamespace(async_services=lambda: self.services),
+        )
+        self.options = {
+            "notify_services": ["mobile_app_one", "mobile_app_two"],
+            "dashboard_path": "/lovelace/doorbell",
+            "notify_language": "en",
+            "notify_image": True,
+        }
+
+    async def test_opt_in_and_clear_all(self):
+        form = await self.flow.async_step_init()
+        self.assertEqual(form["step_id"], "init")
+        defaults = form["data_schema"]({})
+        self.assertEqual(defaults["notify_services"], [])
+        self.assertFalse(defaults["notify_image"])
+        self.assertEqual(defaults["notify_language"], "pl")
+        values = form["data_schema"](self.options)
+        result = await self.flow.async_step_init(values)
+        self.assertEqual(result["data"], self.options)
+
+        self.entry.options = result["data"]
+        form = await self.flow.async_step_init()
+        suggested = {
+            key.schema: key.description["suggested_value"] for key in form["data_schema"].schema
+        }
+        self.assertEqual(suggested, self.options)
+        disabled = await self.flow.async_step_init(form["data_schema"]({"notify_services": []}))
+        self.assertEqual(disabled["data"]["notify_services"], [])
+
+    async def test_reject_other_services_and_recheck_availability(self):
+        import probatio
+
+        form = await self.flow.async_step_init()
+        for service in ("email", "notify", "mobile_app_unknown", "notify.mobile_app_one"):
+            with self.assertRaises(probatio.Invalid):
+                form["data_schema"]({**self.options, "notify_services": [service]})
+        with self.assertRaises(probatio.Invalid):
+            form["data_schema"]({**self.options, "notify_language": "xx"})
+        self.services.clear()
+        result = await self.flow.async_step_init(form["data_schema"](self.options))
+        self.assertEqual(result["errors"]["notify_services"], "phone_unavailable")
+        disabled = await self.flow.async_step_init(result["data_schema"]({}))
+        self.assertEqual(disabled["data"]["notify_services"], [])
+
+    async def test_require_local_dashboard_when_enabled(self):
+        for path in ("", "https://example.com", "//example.com", "/../admin", "/foo?x=1",
+                     "/foo#bar", "/foo/%2f", "/foo\\bar"):
+            result = await self.flow.async_step_init({**self.options, "dashboard_path": path})
+            self.assertEqual(result["errors"]["dashboard_path"], "invalid_dashboard_path", path)
+        phones = ["mobile_app_one", "mobile_app_one"]
+        result = await self.flow.async_step_init({**self.options, "notify_services": phones})
+        self.assertEqual(result["data"]["notify_services"], ["mobile_app_one"])
+
+
+@unittest.skipUnless(find_spec("homeassistant"), "Requires Home Assistant Core")
 class RegistrationTests(unittest.IsolatedAsyncioTestCase):
     async def test_real_ha_websocket_and_module_registration(self):
         from homeassistant.components import frontend, websocket_api
