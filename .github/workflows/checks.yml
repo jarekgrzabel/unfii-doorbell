@@ -22,9 +22,23 @@ jobs:
           node-version: "24"
       - run: python -B -m unittest discover -s tests
       - run: node --test tests/test_panel.cjs
-      - name: Check config flow against Home Assistant and Protect
+
+  compatibility:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        core: ["2026.12.0", "2026.12.2", "2026.12.3"]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Check registration and config flow against Home Assistant and Protect
         run: |
-          python -m pip install homeassistant==2026.12.2 uiprotect==25.8.1
+          python -m pip install homeassistant==${{ matrix.core }} uiprotect==25.8.1
           python -c "import homeassistant"
           python -m unittest discover -s tests -p test_ha_flow.py -v
 

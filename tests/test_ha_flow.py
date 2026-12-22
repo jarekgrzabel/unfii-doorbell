@@ -4,7 +4,7 @@ import asyncio
 from importlib.util import find_spec
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 
 @unittest.skipUnless(find_spec("homeassistant"), "Requires Home Assistant Core")
@@ -36,3 +36,31 @@ class ConfigFlowTests(unittest.TestCase):
                 resolve.return_value = tuple(registry.values())
                 result = asyncio.run(flow.async_step_user(values))
                 self.assertEqual(result["data"], {"camera_id": "camera-uuid", "speaker_id": "speaker-uuid"})
+
+
+@unittest.skipUnless(find_spec("homeassistant"), "Requires Home Assistant Core")
+class RegistrationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_ha_websocket_and_module_registration(self):
+        from homeassistant.components import frontend, websocket_api
+        from custom_components import unifi_doorbell as doorbell
+
+        urls = set()
+        hass = SimpleNamespace(
+            data={frontend.DATA_EXTRA_MODULE_URL: urls},
+            http=SimpleNamespace(async_register_static_paths=AsyncMock()),
+            bus=MagicMock(),
+        )
+        entry = MagicMock(data={})
+        self.assertTrue(await doorbell.async_setup(hass, {}))
+        self.assertTrue(await doorbell.async_setup_entry(hass, entry))
+        self.assertEqual(urls, {doorbell.CARD_URL})
+        handlers = hass.data[websocket_api.DOMAIN]
+        self.assertEqual(set(handlers), {f"unifi_doorbell/{cmd}" for cmd in ("status", "start", "send", "stop")})
+        msg = {"id": 1, "type": "unifi_doorbell/start", "camera": "camera.entry"}
+        self.assertEqual(handlers[msg["type"]][1](msg), msg)
+        self.assertTrue(await doorbell.async_unload_entry(hass, entry))
+        self.assertFalse(urls)
+        self.assertTrue(await doorbell.async_setup_entry(hass, entry))
+        self.assertEqual(urls, {doorbell.CARD_URL})
+        self.assertEqual(hass.http.async_register_static_paths.await_count, 1)
+        self.assertTrue(await doorbell.async_unload_entry(hass, entry))
