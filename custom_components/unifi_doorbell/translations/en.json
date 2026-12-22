@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Set up your doorbell",
-        "description": "Choose the main camera and speaker of the same G4 Doorbell Pro PoE in UniFi Protect. Users who can view the camera and control the speaker can talk for up to two minutes per call. Home Assistant sends voice to the doorbell over unencrypted RTP on your local network.",
+        "description": "Select the main camera with an active RTSPS stream and the speaker of the same G4 Doorbell Pro PoE. The integration uses your existing UniFi Protect connection. Talking requires WebRTC with audio, HTTPS and microphone access on the client. Users with camera read and speaker control permissions can talk for up to 2 minutes. HA sends voice over unencrypted RTP (UDP 7004) on your trusted local network.",
         "data": {
           "camera": "Main camera",
           "speaker": "Doorbell speaker"
@@ -17,13 +17,32 @@
           "camera": "Main camera",
           "speaker": "Doorbell speaker"
         }
+      },
+      "stream": {
+        "title": "WebRTC unavailable for this camera",
+        "description": "Talking requires WebRTC video and audio. Wait for HA to finish starting, then check the Protect stream and your WebRTC provider, usually go2rtc. Leave the option off and submit to retry. You can also save now and finish setup later. The card will try a backup view. See Diagnostics on the card for more guidance.",
+        "data": {
+          "allow_preview": "Save without WebRTC for now. Talking will be unavailable."
+        }
       }
     },
     "error": {
-      "invalid_pair": "Choose an enabled camera and speaker from the same G4 Doorbell Pro PoE. Both entities must belong to the same UniFi Protect integration."
+      "invalid_pair": "Choose an enabled camera and speaker from the same G4 Doorbell Pro PoE. Both entities must belong to the same UniFi Protect integration.",
+      "protect_unavailable": "UniFi Protect is not loaded. Wait for HA to start or check the connection under the UniFi Protect integration.",
+      "device_unavailable": "The camera or speaker is unavailable. Check both in UniFi Protect and HA.",
+      "api_unavailable": "The UniFi Protect public API cannot access this doorbell. Check the API key and camera access in the official UniFi Protect integration.",
+      "talkback_missing": "The Protect client in HA lacks the talkback method. Check your HA Core and UniFi Protect integration versions."
     },
     "abort": {
-      "single_instance_allowed": "One doorbell is already configured. Use Reconfigure to change it."
+      "single_instance_allowed": "One doorbell is already configured. Use Reconfigure to change it.",
+      "protect_missing": "First set up UniFi Protect under Settings → Devices & services. Add your API key there, then add UniFi Doorbell again.",
+      "unsupported_device": "No supported G4 Doorbell Pro PoE was found in UniFi Protect. Check the model and the Protect account's device access.",
+      "entities_missing": "Enable the camera and speaker (media_player) for the same G4 Doorbell Pro PoE in HA. Enable the camera's RTSPS stream in Protect, then try setup again.",
+      "invalid_pair": "Choose an enabled camera and speaker from the same G4 Doorbell Pro PoE. Both entities must belong to the same UniFi Protect integration.",
+      "protect_unavailable": "UniFi Protect is not loaded. Wait for HA to start or check the connection under the UniFi Protect integration.",
+      "device_unavailable": "The camera or speaker is unavailable. Check both in UniFi Protect and HA.",
+      "api_unavailable": "The UniFi Protect public API cannot access this doorbell. Check the API key and camera access in the official UniFi Protect integration.",
+      "talkback_missing": "The Protect client in HA lacks the talkback method. Check your HA Core and UniFi Protect integration versions."
     }
   }
 }

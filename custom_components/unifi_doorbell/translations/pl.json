@@ -4,7 +4,7 @@
     "step": {
       "user": {
         "title": "Skonfiguruj dzwonek",
-        "description": "Wybierz główną kamerę i głośnik tego samego dzwonka G4 Doorbell Pro PoE w UniFi Protect. Osoby z dostępem do podglądu kamery i sterowania głośnikiem mogą rozmawiać do dwóch minut na połączenie. Home Assistant przesyła głos do dzwonka w sieci lokalnej przez nieszyfrowany protokół RTP.",
+        "description": "Wybierz główną kamerę z aktywnym strumieniem RTSPS i głośnik tego samego G4 Doorbell Pro PoE. Integracja użyje połączenia UniFi Protect w HA. Rozmowa wymaga WebRTC z dźwiękiem, HTTPS i zgody na mikrofon na urządzeniu. Użytkownicy z dostępem do kamery i sterowania głośnikiem mogą rozmawiać do 2 minut. HA przesyła głos w zaufanej sieci lokalnej przez nieszyfrowany RTP (UDP 7004).",
         "data": {
           "camera": "Kamera główna",
           "speaker": "Głośnik dzwonka"
@@ -17,13 +17,32 @@
           "camera": "Kamera główna",
           "speaker": "Głośnik dzwonka"
         }
+      },
+      "stream": {
+        "title": "Kamera nie udostępnia WebRTC",
+        "description": "Do rozmowy potrzebny jest obraz i dźwięk przez WebRTC. Poczekaj na pełny start HA i sprawdź strumień w Protect oraz usługę WebRTC, zwykle go2rtc. Pozostaw opcję wyłączoną i zatwierdź, aby sprawdzić ponownie. Możesz też zapisać ustawienia i dokończyć konfigurację później. Karta spróbuje wtedy użyć podglądu zapasowego. Dalsze wskazówki znajdziesz na karcie w sekcji Diagnostyka.",
+        "data": {
+          "allow_preview": "Zapisz mimo braku WebRTC. Rozmowa będzie niedostępna."
+        }
       }
     },
     "error": {
-      "invalid_pair": "Wybierz włączone encje kamery i głośnika tego samego dzwonka G4 Doorbell Pro PoE. Obie muszą należeć do tej samej integracji UniFi Protect."
+      "invalid_pair": "Wybierz włączone encje kamery i głośnika tego samego dzwonka G4 Doorbell Pro PoE. Obie muszą należeć do tej samej integracji UniFi Protect.",
+      "protect_unavailable": "UniFi Protect nie działa. Poczekaj na uruchomienie HA lub sprawdź połączenie w ustawieniach integracji UniFi Protect.",
+      "device_unavailable": "Kamera lub głośnik są niedostępne. Sprawdź ich stan w UniFi Protect i HA.",
+      "api_unavailable": "Publiczne API UniFi Protect nie udostępnia tego dzwonka. Sprawdź klucz API i dostęp do kamery w oficjalnej integracji UniFi Protect.",
+      "talkback_missing": "Klient Protect w HA nie obsługuje sesji rozmowy. Sprawdź zgodność wersji HA Core i integracji UniFi Protect."
     },
     "abort": {
-      "single_instance_allowed": "Dzwonek jest już skonfigurowany. Możesz go zmienić w ustawieniach integracji."
+      "single_instance_allowed": "Dzwonek jest już skonfigurowany. Możesz go zmienić w ustawieniach integracji.",
+      "protect_missing": "Najpierw skonfiguruj UniFi Protect w Ustawienia → Urządzenia i usługi. Dodaj klucz API w tej integracji, a następnie ponownie dodaj UniFi Doorbell.",
+      "unsupported_device": "W UniFi Protect nie znaleziono obsługiwanego dzwonka G4 Doorbell Pro PoE. Sprawdź model oraz dostęp konta Protect do urządzenia.",
+      "entities_missing": "Włącz w HA kamerę i głośnik (media_player) tego samego G4 Doorbell Pro PoE. W Protect włącz strumień RTSPS kamery. Następnie ponów konfigurację.",
+      "invalid_pair": "Wybierz włączone encje kamery i głośnika tego samego dzwonka G4 Doorbell Pro PoE. Obie muszą należeć do tej samej integracji UniFi Protect.",
+      "protect_unavailable": "UniFi Protect nie działa. Poczekaj na uruchomienie HA lub sprawdź połączenie w ustawieniach integracji UniFi Protect.",
+      "device_unavailable": "Kamera lub głośnik są niedostępne. Sprawdź ich stan w UniFi Protect i HA.",
+      "api_unavailable": "Publiczne API UniFi Protect nie udostępnia tego dzwonka. Sprawdź klucz API i dostęp do kamery w oficjalnej integracji UniFi Protect.",
+      "talkback_missing": "Klient Protect w HA nie obsługuje sesji rozmowy. Sprawdź zgodność wersji HA Core i integracji UniFi Protect."
     }
   }
 }

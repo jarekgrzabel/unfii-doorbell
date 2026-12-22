@@ -4,48 +4,59 @@
 
 [Polska instrukcja](README.pl.md) · [Add to HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Set up in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell)
 
-Answer a **UniFi Protect G4 Doorbell Pro PoE** from a Home Assistant dashboard. See the visitor, see who is speaking, talk both ways and optionally open a gate without leaving the call. The integration includes a dashboard card in English and Polish. The microphone stays off until you tap **Talk** or **Test microphone**.
+See the visitor, talk both ways and see who is speaking on other Home Assistant dashboards. UniFi Doorbell supports **one G4 Doorbell Pro PoE** and one active call at a time. Gate control is optional.
 
-**Upgrading to 0.2.3** — Download the update in HACS. From 0.2.x, fully reload each client to use the new card. If an old client still displays past calls, follow the steps below. Your next Core restart activates the Python update. Until then a 0.2.0 or 0.2.1 backend can still keep the last ten calls in memory. Upgrading from 0.1.x requires a Core restart to enable shared status.
+**HACS installs the integration and its English/Polish card.** Home Assistant (HA) registers the card automatically. You choose where to place it. The package installs no streaming server, Docker container or extra Python packages.
 
-**Future card-only updates** — Once Core is running the 0.2.3 backend, you can download a compatible UI update, reload just UniFi Doorbell in **Settings → Devices & services** and refresh the HA pages. The integration checks the card file contents on reload. Wait for any call to end first, as reloading stops it. Python updates still require a Core restart.
-
-## Live call status
-
-Open the same card on each device. HA shares the current status with users who have doorbell access. The integration keeps no call history. Calls answered in the Protect app are invisible to it.
-
-- **No active call** — No name is shown. Hanging up immediately returns all cards to this state, including cards opened later.
-- **Ringing** — Enable the UniFi Protect ring event entity on the same doorbell. The card shows a ring for up to 45 seconds. If nobody answers, it returns to idle.
-- **Connecting** — One person can start a call at a time. Their name stays hidden while the connection opens.
-- **On the call** — Once HA sends the first audio packets to the doorbell, the card shows the first name from the HA account signed in on the answering phone, tablet or browser. Watching video, listening or testing the microphone does not count as answering.
-
-Use separate HA accounts for each person. For a shared tablet, you can create a dedicated HA user named **Tablet**, give it camera read and speaker control permissions and sign in with that account. If you use your personal account, everyone sees your name while someone talks from the tablet.
+The [manifest](custom_components/unifi_doorbell/manifest.json) tells HA which integrations to load, including UniFi Protect and WebRTC. You still need to connect HA to your Protect console. UniFi Doorbell reuses that connection. You need no second API key or Protect app on your phone.
 
 ## Before installing
 
-- Home Assistant Core 2026.12 or later, HACS or Marketplace, and the built-in [UniFi Protect integration](https://www.home-assistant.io/integrations/unifiprotect/) with a working public API connection. Enable the main camera and speaker entities for the same doorbell. The existing Protect account must be able to start talkback.
-- The camera must provide live WebRTC video **and audio** to Home Assistant. The built-in go2rtc integration can supply the stream. No extra go2rtc server, API key in dashboard YAML or public RTP port is needed.
-- Use HTTPS and a browser with microphone access and WebCodecs Opus encoding. In Fully Kiosk Browser, allow microphone access both in Android and in Fully. The Home Assistant user needs camera read and speaker control permissions.
-- The integration supports one doorbell. The original implementation was tested with two-way speech on a Galaxy Tab A8 running Fully Kiosk and HA Core 2026.12.2. Other doorbell models are not enabled.
+| Requirement | What to check |
+| --- | --- |
+| Home Assistant | Core **2026.12.0 or later**. Use HACS / Marketplace or install manually. |
+| [UniFi Protect](https://www.home-assistant.io/integrations/unifiprotect/) | Set up the official HA integration first with its Protect API key. The account must have permission to start talkback. Enable the main camera (`camera`) and speaker (`media_player`) entities on the **same doorbell**. The camera needs an active RTSPS stream with audio. |
+| [WebRTC](https://www.home-assistant.io/integrations/web_rtc/) | HA must deliver **live video and audio** to the card. Home Assistant OS and the official HA Container normally set up [go2rtc](https://www.home-assistant.io/integrations/go2rtc/) automatically with `default_config:`. If you use another setup, verify that HA has a working WebRTC provider for the camera. A separate WebRTC add-on is usually unnecessary. |
+| Network | HA sends your voice to the private IPv4 address supplied by Protect over **UDP 7004** using unencrypted Opus/RTP. Use a trusted local network. If you have VLANs, check the route from HA to that address. Never forward this port from the internet. |
+| Each phone, tablet or browser | Open HA over **HTTPS**. Use a browser with WebCodecs Opus encoding and allow microphone access. In Fully Kiosk, grant access in Android and in Fully. The signed-in HA user needs permission to view the camera and control the speaker. |
 
-## Install from a custom repository
+## First installation
 
-1. [Open in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) or open HACS → ⋮ → **Custom repositories**. Add `https://github.com/jarekgrzabel/unfii-doorbell` as **Integration**. The spelling of the repository URL is intentional.
-2. Find **UniFi Doorbell**, download it, then restart Home Assistant Core.
-3. Go to **Settings → Devices & services → Add integration → UniFi Doorbell**. Pick the main camera and speaker from the same doorbell.
-4. Refresh the browser or reload Fully. The integration registers the included card automatically. Add a **Manual** card, preferably in a **Panel** view, with the following YAML.
+1. [Open in HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) or open **HACS → ⋮ → Custom repositories**. Add `https://github.com/jarekgrzabel/unfii-doorbell` as **Integration**. The spelling is intentional.
+2. Download **UniFi Doorbell** and restart Home Assistant Core. For a manual installation, copy `custom_components/unifi_doorbell` into the `custom_components/` folder in your HA configuration directory and restart Core.
+3. Go to **Settings → Devices & services → Add integration → UniFi Doorbell**. Select the main camera and speaker from the same doorbell. Setup checks Protect, the model, the selected entities and the talkback API. To change the selection later, use **Reconfigure**.
+4. If HA reports **WebRTC unavailable**, check the camera stream and wait for HA to finish starting. Leave the checkbox unchecked and submit the form to retry. Check the box to save with preview only for now. Talking requires working WebRTC with audio.
+5. Reload the HA page on every device. Edit a dashboard, add a **Manual** card, preferably in a **Panel** view, and paste the YAML below. A fresh installation needs no separate JavaScript resource.
 
 ```yaml
 type: custom:unifi-doorbell-live
 ```
 
-The previous card type `custom:unifi-doorbell` remains supported. If an older copy is already registered in the app, add `/unifi_doorbell/unifi-doorbell-live.js?v=0.2.3` as a JavaScript module in the dashboard resources and switch the card type to `custom:unifi-doorbell-live`. Reload the HA page on every device. Once the new backend is running it loads the card automatically, so you can remove the extra resource.
+## Diagnostics and first call
 
-For manual installation, copy only `custom_components/unifi_doorbell` into the Home Assistant configuration directory under `custom_components/`, then follow steps 2–4 starting at the restart. To change the doorbell later, use **Reconfigure** and reload your dashboards.
+Open **Diagnostics** on each client. The card checks the actual WebRTC connection and browser capabilities on that device. Opening the dashboard or diagnostics leaves the microphone off.
+
+1. Look for **WebRTC**, a frame rate and **audio**. Tap **Listen** to hear the visitor. A fallback picture or HLS stream alone cannot enable **Talk**.
+2. Tap **Test microphone** and speak for five seconds. This test stays on the device.
+3. Tap **Talk** and ask someone at the door to confirm they can hear you. **Talkback API** indicates whether the Protect client supports calls. **Audio to doorbell** shows whether HA sent packets. Only the visitor can confirm audibility.
+4. Tap **End call**. Every card should return to **No active call** without a name.
+
+| Symptom | Next step |
+| --- | --- |
+| No camera or speaker to select | Check that the official Protect integration is loaded, the model is supported and both entities are enabled and available. |
+| WebRTC unavailable or silent | Check the Protect stream and audio settings. Wait for HA startup, then tap **Reconnect**. If HA offers only HLS, check your WebRTC provider. Reloading go2rtc can interrupt other live views. |
+| Talk disabled or the visitor hears nothing | Check HTTPS, microphone permissions, Opus support, HA entity permissions, Protect talkback access and the UDP route. The camera can report `two_way_audio: false` because UniFi Doorbell sends your voice separately. |
+| Card missing | Confirm UniFi Doorbell is configured and reload the whole HA page. If upgrading, check the resource instructions below. |
+
+## Live call status
+
+Enable the Protect **ring event** entity on the same doorbell to see incoming rings for up to 45 seconds. While connecting, the card hides the caller's name. **Talking now** shows the first name from the signed-in HA account once HA sends the first audio packets. Watching, listening and testing the microphone leave the call available to others.
+
+Use separate HA accounts for each person. For a shared wall panel, sign in with a dedicated HA user named **Tablet** and grant camera read and speaker control permissions. Calls answered directly in the Protect app are outside this integration.
 
 ## Optional controls
 
-Replace the example IDs with your own. Omit any option you do not use.
+Replace the example IDs with your own. Omit settings you do not use.
 
 ```yaml
 type: custom:unifi-doorbell-live
@@ -53,31 +64,26 @@ gate: cover.example_gate
 back_path: /lovelace/overview
 ```
 
-| Setting | Effect |
-| --- | --- |
-| `gate` | Adds a two-step **Open gate** button for a closed cover that supports opening. **Open now** sends a real `cover.open_cover` command as the signed-in user. Confirmation expires after ten seconds. |
-| `ring` | Legacy fallback only. A setting such as `ring: event.example_doorbell` applies only to older integrations without live status (0.1.x). Omit it on 0.2.3. |
-| `back_path` | Adds a **Back** button that ends audio and returns to a local HA path. |
-| `source` | Overrides the detected device type with `tablet`, `phone` or `browser`. This type identifies the answering device only when HA has no usable account name. Omit it on a shared view. |
+- `gate` adds a two-step **Open gate** button for a closed cover that supports opening. **Open now** sends a real `cover.open_cover` command as the signed-in user. Confirmation expires after ten seconds. Choose **Cancel** to test without moving the gate.
+- `back_path` adds a **Back** button that ends audio and returns to a local HA path.
+- `source` overrides the device type with `tablet`, `phone` or `browser` when HA has no usable account name. Omit this on shared views.
+- `ring` is a fallback for 0.1.x only. Current versions detect the enabled ring event automatically.
 
-Answering a call leaves the gate untouched. The integration sends no push notifications and preserves your existing automations. Waking a tablet or opening the view on a ring requires a separate automation.
+Answering leaves the gate untouched. Push notifications, tablet wake-up and navigation on a ring require separate automations.
 
-## Test a call
+## Upgrading to 0.3.0
 
-1. Check that the live indicator shows a frame rate and **audio**. Tap **Listen** to hear the visitor.
-2. Tap **Test microphone** and speak. This five-second test stays on your device.
-3. Have someone ring the bell. Tap **Talk** on one phone and check speech with the visitor. The other phone and tablet should show who answered. A rising frame count means HA sent packets. Only the person at the door can confirm audibility.
-4. To check the gate UI without moving it, choose **Open gate → Cancel**. Tap **End call**. Verify that every card shows **No active call** without a name, even after reloading. Repeat from the tablet and check the name on both phones during the call.
+- **From 0.2.x** — Download the update in HACS and fully reload the HA page on each device. The new card can run with your previous backend until the next planned Core restart. HACS may show a pending restart. The new setup checks and full server diagnostics require the 0.3.0 backend. From 0.1.x, restart Core to enable shared status.
+- **If an older card persists** — Use `custom:unifi-doorbell-live`. Only if needed, set the dashboard JavaScript module URL to `/unifi_doorbell/unifi-doorbell-live.js?v=0.3.0`. Update any existing manual resource in place to avoid duplicates. Reload each client. Once the new backend loads the card automatically, remove the extra manual entry.
+- **Compatible card-only updates** — With backend 0.2.2 or newer, reload just UniFi Doorbell under **Settings → Devices & services**, then refresh the HA page. Wait for calls to finish first. Changes to Python code take effect at the next Core restart.
 
-## Privacy and troubleshooting
+## Privacy and support
 
-- The browser sends voice over the authenticated HA connection. HA reuses its Protect client and sends unencrypted Opus/RTP over the local network to the private IPv4 address returned by Protect, UDP port 7004. Use this on a trusted network. The integration does not record audio or change Protect recording settings.
-- Calls stop on hang-up, a hidden or closed card, a disconnected client or after two minutes. HA closes an idle voice session after four seconds.
-- **WebRTC unavailable** — allow HA to finish startup, then tap **Reconnect**. If the camera still only offers HLS, reloading the go2rtc integration entry restored WebRTC in testing. Reloading it can interrupt other live views. The built-in camera can report `two_way_audio: false` because this integration sends audio separately.
-- **Talk disabled** — check HTTPS, browser Opus support, microphone permissions, HA user permissions and the camera's live audio track. If the visitor hears nothing, check the Protect permissions and local route from HA to the device.
-- **Card not found** — check that the integration is configured, then fully reload your browser. The card loads with the integration. No separate frontend resource is required.
+The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.3.0 keeps no audio recordings or call history and leaves Protect recording settings unchanged. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
 
-For issues include the HA, Protect, browser and HACS versions and the visible error. Keep credentials, private URLs, screenshots of visitors and session data out of public reports.
+Hanging up, hiding the card or disconnecting stops transmission. Calls last up to two minutes. HA closes a voice session after four seconds without audio frames.
+
+For issues, include the HA, Protect, browser and HACS versions and the visible error. Keep credentials, private URLs, visitor images and session data out of public reports.
 
 ## Development
 
@@ -86,4 +92,4 @@ python3 -B -m unittest discover -s tests
 node --test tests/test_panel.cjs
 ```
 
-The offline tests use simulated devices. The config-flow contract test also needs `homeassistant==2026.12.2` and `uiprotect==25.8.1`. The repository is intended for use as a custom integration and does not include an open-source license.
+Offline tests simulate devices. The HA compatibility tests use the versions in the GitHub Actions workflow. This repository is a custom integration and does not include an open-source license.

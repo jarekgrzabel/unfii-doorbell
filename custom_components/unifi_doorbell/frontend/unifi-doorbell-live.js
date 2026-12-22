@@ -59,6 +59,17 @@ ha-icon{--mdc-icon-size:24px;flex-shrink:0}
 #info{margin-top:8px;min-height:1.5em;color:var(--shade);font-size:.91em;overflow-wrap:anywhere}
 #info.error{color:#ffb6ac}
 #support{display:block}
+#diagnostics{padding-block:0;min-width:0;overflow-wrap:anywhere}
+#diagnostics summary{padding:14px 0;cursor:pointer}
+#diagnostics summary:focus-visible{outline:2px solid currentColor}
+#diagnostics dl{margin:0;font-size:.88em}
+#diagnostics dl div{display:grid;grid-template-columns:38% 1fr;gap:8px;padding:8px 0;border-top:1px solid var(--line)}
+#diagnostics dt,#backendNote{color:var(--shade)}
+#diagnostics dd{margin:0}
+#diagnostics dd[data-tone=ok]{color:var(--mint)}
+#diagnostics dd[data-tone=warn]{color:#ffda99}
+#backendNote{font-size:.85em;margin:8px 0 12px}
+#backendNote:empty{display:none}
 #micstate{margin:8px 0;font-size:1.04em}
 #notice{display:flex;align-items:center;gap:10px;background:var(--ink);color:#c3d5e7;padding:9px 14px;border-radius:12px;margin-bottom:12px}
 #notice[data-state=active]{background:#194537;color:#a6f1d8}
@@ -124,6 +135,20 @@ aside{gap:8px}
       <small id="support"></small>
       <button id="test" disabled><ha-icon></ha-icon><span></span></button>
     </div>
+    <details class="box" id="diagnostics">
+      <summary data-label="diagnostics"></summary>
+      <dl>
+        <div><dt>UniFi Protect</dt><dd id="diagProtect"></dd></div>
+        <div><dt data-label="talkback"></dt><dd id="diagApi"></dd></div>
+        <div><dt>WebRTC</dt><dd id="diagVideo"></dd></div>
+        <div><dt data-label="doorAudio"></dt><dd id="diagAudio"></dd></div>
+        <div><dt data-label="secureContext"></dt><dd id="diagSecure"></dd></div>
+        <div><dt>WebCodecs Opus</dt><dd id="diagCodec"></dd></div>
+        <div><dt data-label="mic"></dt><dd id="diagMic"></dd></div>
+        <div><dt data-label="outgoing"></dt><dd id="diagSend"></dd></div>
+      </dl>
+      <p id="backendNote"></p>
+    </details>
   </aside>
 </article>
 </main>`;
@@ -165,8 +190,37 @@ aside{gap:8px}
     unconfirmed: ["No confirmation. Check the gate.", "Brak potwierdzenia. Sprawdź bramę."],
     intro: ["Listen plays doorbell audio. Talk also turns on the microphone.", "Odsłuch włącza dźwięk z dzwonka. Rozmawiaj włącza też mikrofon."],
     checking: ["Checking audio support…", "Sprawdzam obsługę rozmów…"],
-    unsupported: ["Microphone access or Opus unavailable. Check HTTPS and browser support.", "Brak dostępu do mikrofonu lub kodera Opus. Sprawdź HTTPS i przeglądarkę."],
-    ready: ["Ready to talk. The microphone test stays local.", "Możesz rozmawiać. Test mikrofonu działa lokalnie."],
+    diagnostics: ["Diagnostics", "Diagnostyka"],
+    talkback: ["Talkback API", "API rozmowy"],
+    doorAudio: ["Doorbell audio", "Dźwięk z dzwonka"],
+    secureContext: ["Secure context", "Bezpieczny kontekst"],
+    outgoing: ["Audio to doorbell", "Głos do dzwonka"],
+    unchecked: ["Not tested", "Nie sprawdzono"],
+    available: ["Available", "Dostępny"],
+    secureOk: ["Yes", "Tak"],
+    pairOk: ["G4 Doorbell Pro PoE · HA access verified", "G4 Doorbell Pro PoE · HA potwierdził dostęp"],
+    unauthorized: ["Ask for camera view and speaker control in HA.", "Poproś o podgląd kamery i sterowanie głośnikiem w HA."],
+    invalidPair: ["Select the main camera and speaker of the same G4 Doorbell Pro PoE.", "Wybierz główną kamerę i głośnik jednego G4 Doorbell Pro PoE."],
+    protectUnavailable: ["Set up UniFi Protect in HA and wait for it to load.", "Skonfiguruj UniFi Protect w HA i poczekaj na załadowanie."],
+    deviceUnavailable: ["Check that both the camera and speaker are online in HA.", "Sprawdź, czy kamera i głośnik są dostępne w HA."],
+    apiUnavailable: ["Check the Protect API key and camera access.", "Sprawdź klucz API Protect i dostęp do kamery."],
+    noTalkback: ["Talkback API missing. Check the HA and Protect versions.", "Brak API rozmowy. Sprawdź wersje HA i Protect."],
+    legacy: ["More checks will be available after the next planned HA restart.", "Dodatkowe testy będą dostępne po najbliższym planowanym restarcie HA."],
+    needHttps: ["Open HA over HTTPS to use the microphone.", "Otwórz HA przez HTTPS, aby korzystać z mikrofonu."],
+    noCapture: ["Use a browser with microphone support.", "Użyj przeglądarki obsługującej mikrofon."],
+    noCodec: ["Update your browser or WebView for WebCodecs Opus.", "Zaktualizuj przeglądarkę lub WebView, aby korzystać z WebCodecs Opus."],
+    rtcFix: ["Wait for HA to start. Check go2rtc and the Protect stream, then reconnect.", "Poczekaj na start HA. Sprawdź go2rtc i strumień Protect, a potem ponów połączenie."],
+    noTrack: ["No audio track. Check the main stream and microphone in Protect.", "Brak ścieżki audio. Sprawdź główny strumień i mikrofon w Protect."],
+    track: ["Audio track present", "Jest ścieżka audio"],
+    receiving: ["Receiving audio packets", "Odbieram pakiety audio"],
+    quiet: ["Track present, no recent packets", "Jest ścieżka, brak nowych pakietów"],
+    micUntested: ["Use Test microphone to check locally.", "Użyj testu mikrofonu na tym urządzeniu."],
+    micOk: ["Sound detected", "Wykryto dźwięk"],
+    micFailed: ["Check your audio input and microphone permissions.", "Sprawdź źródło dźwięku i uprawnienia mikrofonu."],
+    sendUntested: ["Only tested during a call", "Test tylko podczas rozmowy"],
+    forwarded: ["HA sent packets. Confirm sound with the visitor.", "HA wysłał pakiety. Sprawdź z gościem, czy Cię słyszy."],
+    talkbackFailed: ["Check talkback access in Protect and the local route to UDP 7004.", "Sprawdź uprawnienia do rozmowy w Protect i trasę w sieci lokalnej do UDP 7004."],
+    ready: ["Tap Talk to answer. The microphone test stays local.", "Wybierz Rozmawiaj, żeby odebrać. Test mikrofonu działa lokalnie."],
     unavailable: ["Check the UniFi Doorbell integration and permissions.", "Sprawdź integrację UniFi Doorbell i uprawnienia."],
     cameraConnecting: ["Connecting to camera…", "Łączenie z kamerą…"],
     live: ["Live · WebRTC", "Na żywo · WebRTC"],
@@ -441,7 +495,7 @@ aside{gap:8px}
       const run = this.run = {};
       this.info(this.t("intro"));
       this.txt("micstate", this.t("off"));
-      this.txt("support", this.t("checking"));
+      this.buttons();
       this.txt("live", this.t("cameraConnecting"));
       this.el("#retry").hidden = true;
       this.connect(run);
@@ -467,16 +521,25 @@ aside{gap:8px}
       try {
         status = await this.rpc("status");
         if (!/^camera\.[a-z0-9_]+$/.test(status.camera)) throw new Error();
-      } catch {
+      } catch (error) {
         if (this.run !== run) return;
+        const issues = {
+          unauthorized: "unauthorized", invalid_pair: "invalidPair",
+          protect_unavailable: "protectUnavailable", device_unavailable: "deviceUnavailable",
+          api_unavailable: "apiUnavailable",
+        };
+        run.problem = Object.hasOwn(issues, error?.code) ? issues[error.code] : "unavailable";
         this.txt("live", this.t("unknown"));
-        this.txt("support", this.t("unavailable"));
-        this.info(this.t("unavailable"), true);
+        this.info(this.t(run.problem), true);
         this.el("#retry").hidden = false;
+        this.buttons();
         return;
       }
       if (this.run !== run) return;
       run.camera = status.camera;
+      run.talkback = status.talkback_api;
+      run.version = status.version;
+      if (!status.ready && run.talkback !== false) run.problem = "unavailable";
       if (status.call) {
         this.setCall(status.call);
         this.watchCalls(run);
@@ -487,13 +550,13 @@ aside{gap:8px}
       this.receive(run);
       let supported = false;
       try {
-        supported = !!(isSecureContext && navigator.mediaDevices?.getUserMedia && window.AudioData &&
-          window.AudioEncoder && (await AudioEncoder.isConfigSupported(codec)).supported);
+        supported = !!(window.AudioData && window.AudioEncoder &&
+          (await AudioEncoder.isConfigSupported(codec)).supported);
       } catch {}
       if (this.run !== run) return;
-      this.capable = supported;
-      this.ready = supported && status.ready === true;
-      this.txt("support", this.t(!supported ? "unsupported" : this.ready ? "ready" : "unavailable"));
+      run.opus = supported;
+      this.capable = !!(window.isSecureContext && this.hasCapture && supported);
+      this.ready = this.capable && status.ready === true && run.talkback !== false;
       this.buttons();
     }
 
@@ -550,6 +613,7 @@ aside{gap:8px}
         pc.ontrack = ({ track }) => {
           if (!current()) return;
           stream.addTrack(track);
+          track.onended = () => { if (current()) this.buttons(); };
           this.buttons();
           this.video.play().catch(() => {});
         };
@@ -606,6 +670,11 @@ aside{gap:8px}
           });
           const now = performance.now();
           if (previous) {
+            const receiving = audio > previous.audio;
+            if (rx.receiving !== receiving) {
+              rx.receiving = receiving;
+              this.buttons();
+            }
             const delta = frames - previous.frames;
             stalls = delta > 0 ? 0 : stalls + 1;
             if (stalls >= 4) { fail(); return; }
@@ -620,6 +689,7 @@ aside{gap:8px}
     }
 
     async failed(run) {
+      run.rtcFailed = true;
       this.stopMic();
       this.closeStream();
       this.buttons();
@@ -650,8 +720,53 @@ aside{gap:8px}
       this.buttons();
     }
 
+    get hasCapture() {
+      return !!(navigator.mediaDevices?.getUserMedia && window.AudioContext);
+    }
+
+    get hasAudio() {
+      return !!this.rx?.stream?.getAudioTracks().some(track => track.readyState === "live");
+    }
+
+    // Use only status, stream stats and user-initiated audio. Opening the panel
+    // cannot ask for microphone permission or start a Protect session.
+    diagnostics() {
+      const run = this.run || {};
+      const show = (field, key, tone = "") => {
+        const node = this.el("#diag" + field);
+        node.textContent = this.t(key);
+        node.setAttribute("data-tone", tone);
+      };
+      const pending = this.run && !run.problem ? "connecting" : "unchecked";
+      const browser = !window.isSecureContext ? "needHttps" : !this.hasCapture ? "noCapture" :
+        run.opus === false ? "noCodec" : null;
+      const media = run.rtcFailed ? "rtcFix" : this.rx?.live && !this.hasAudio ? "noTrack" : null;
+      const issue = run.problem || (run.talkback === false ? "noTalkback" : null) || browser || media;
+      const hint = this.occupied && !this.mic ? "busy" : issue ||
+        (run.input === "denied" ? "denied" : this.ready && this.rx?.live ? "ready" : "checking");
+      this.txt("support", this.t(hint));
+      show("Protect", run.problem || (run.camera ? "pairOk" : pending), run.problem ? "warn" : run.camera ? "ok" : "");
+      if (run.talkback === true) show("Api", "available", "ok");
+      else if (run.talkback === false) show("Api", "noTalkback", "warn");
+      else show("Api", "unchecked");
+      const version = /^0\.[12]\.\d+$/.test(run.version) ? run.version : "";
+      this.txt("backendNote", version ? "UniFi Doorbell " + version + " · " + this.t("legacy") : "");
+      if (run.rtcFailed) show("Video", "rtcFix", "warn");
+      else if (this.rx?.live) show("Video", "live", "ok");
+      else show("Video", pending);
+      if (!this.hasAudio) show("Audio", this.rx?.live ? "noTrack" : "unchecked", this.rx?.live ? "warn" : "");
+      else if (this.rx.receiving === true) show("Audio", "receiving", "ok");
+      else show("Audio", this.rx.receiving === false ? "quiet" : "track");
+      show("Secure", window.isSecureContext ? "secureOk" : "needHttps", window.isSecureContext ? "ok" : "warn");
+      if (!window.isSecureContext || run.opus == null) show("Codec", "unchecked");
+      else show("Codec", run.opus ? "available" : "noCodec", run.opus ? "ok" : "warn");
+      const input = run.input || (this.hasCapture || !window.isSecureContext ? "micUntested" : "noCapture");
+      show("Mic", input, input === "micOk" ? "ok" : ["micUntested", "checking"].includes(input) ? "" : "warn");
+      show("Send", run.output || "sendUntested", run.output === "forwarded" ? "ok" : run.output ? "warn" : "");
+    }
+
     buttons() {
-      const audio = !!this.rx?.stream?.getAudioTracks().some(track => track.readyState === "live");
+      const audio = this.hasAudio;
       const talking = !!this.mic && !this.mic.test;
       const testing = !!this.mic?.test;
       const button = (id, label, icon, disabled) => {
@@ -665,7 +780,7 @@ aside{gap:8px}
       button("call", talking ? "end" : this.occupied ? "inUse" : "talk", talking ? "phone-hangup" : "phone",
         !talking && (this.occupied || !audio || !this.rx?.live || !this.ready || testing));
       this.el("#call").classList.toggle("end", talking);
-      if (this.ready) this.txt("support", this.t(this.occupied && !talking ? "busy" : "ready"));
+      this.diagnostics();
       button("test", testing ? "stopTest" : "test", "waveform", talking || !this.capable);
     }
 
@@ -674,11 +789,21 @@ aside{gap:8px}
     }
 
     async startMic(test) {
-      if (this.mic || document.hidden || !this.capable ||
-          (!test && (this.occupied || !this.ready || !this.rx?.live || !this.run?.camera))) return;
+      if (this.mic || document.hidden || !this.capable || !this.run ||
+          (!test && (this.occupied || !this.ready || !this.rx?.live || !this.hasAudio || !this.run?.camera))) return;
       const m = this.mic = { test, max: 0, encoded: 0, sent: 0, inflight: 0, frames: [], clock: 0 };
+      const run = this.run;
+      run.input = "checking";
+      if (!test) run.output = null;
       const current = () => m === this.mic;
-      const error = key => { if (current()) this.stopMic(this.t(key), true); };
+      const error = key => {
+        if (!current()) return;
+        if (key === "denied") run.input = "denied";
+        else if (key === "sendFailed" || key === "talkbackFailed" || (key === "noAudio" && m.encoded)) {
+          run.output = "talkbackFailed";
+        } else if (!["busy", "changed"].includes(key)) run.input = "micFailed";
+        this.stopMic(this.t(key), true);
+      };
       this.buttons();
       this.txt("micstate", this.t("connecting"));
       this.info(this.t(test ? "testPrompt" : "permission"));
@@ -704,12 +829,18 @@ aside{gap:8px}
           if (!res.session) throw new Error("no_session");
           if (!current()) { this.rpc("stop", { session: res.session }).catch(() => {}); return; }
           m.session = res.session;
+          run.talkback = true;
+          this.diagnostics();
         }
         m.encoder = new AudioEncoder({
           error: () => error("encoderError"),
           output: chunk => {
             if (!current()) return;
             m.encoded++;
+            if (m.max > 0.004 && run.input !== "micOk") {
+              run.input = "micOk";
+              this.diagnostics();
+            }
             if (test) return;
             const data = new Uint8Array(chunk.byteLength);
             chunk.copyTo(data);
@@ -721,6 +852,10 @@ aside{gap:8px}
               if (!current()) return;
               m.inflight--;
               m.sent += r.sent;
+              if (m.sent > 0 && !run.output) {
+                run.output = "forwarded";
+                this.diagnostics();
+              }
               if (this.run?.legacyRing && m.sent === 3) this.renderCalls();
               if (m.sent === 3 || m.sent % 24 === 0) this.info(this.t("frames") + m.sent);
             }).catch(() => error("sendFailed"));
@@ -764,6 +899,7 @@ aside{gap:8px}
         m.timeout = setTimeout(() => {
           if (!current()) return;
           const detected = m.max > 0.004 && m.encoded;
+          if (test && !detected) run.input = "testFailed";
           this.stopMic(this.t(test ? (detected ? "testOk" : "testFailed") : "limit"));
         }, test ? 5000 : 119000);
         if (navigator.wakeLock && !test) navigator.wakeLock.request("screen").then(lock => {
@@ -773,6 +909,7 @@ aside{gap:8px}
       } catch (e) {
         if (e.code === "camera_changed") error("changed");
         else if (e.code === "busy") error("busy");
+        else if (m.requested && !m.session) error("talkbackFailed");
         else error(e.name === "NotAllowedError" ? "denied" : "startFailed");
       }
     }
@@ -819,6 +956,7 @@ aside{gap:8px}
       const m = this.mic;
       if (!m) return;
       this.mic = null;
+      if (this.run?.input === "checking") this.run.input = null;
       clearTimeout(m.timeout);
       clearInterval(m.tick);
       m.stream?.getTracks().forEach(track => track.stop());

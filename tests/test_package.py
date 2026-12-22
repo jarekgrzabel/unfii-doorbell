@@ -22,6 +22,10 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(manifest["domain"], COMPONENT.name)
         self.assertTrue(manifest["config_flow"] and manifest["single_config_entry"])
         self.assertEqual(hacs["name"], manifest["name"])
+        self.assertEqual(hacs["homeassistant"], "2026.12.0")
+        self.assertTrue({"camera", "media_player", "web_rtc", "unifiprotect"} <= set(manifest["dependencies"]))
+        self.assertNotIn("go2rtc", manifest["dependencies"])
+        self.assertEqual(manifest["requirements"], [])
         self.assertFalse(hacs.get("content_in_root"))
         self.assertFalse(hacs.get("zip_release"))
         for key in ("codeowners", "documentation", "issue_tracker", "version"):
@@ -40,6 +44,11 @@ class PackageTests(unittest.TestCase):
         en = load_json(COMPONENT / "translations/en.json")
         pl = load_json(COMPONENT / "translations/pl.json")
         self.assertEqual(keys(en), keys(pl))
+        self.assertEqual(set(en["config"]["step"]["stream"]["data"]), {"allow_preview"})
+        errors = set(en["config"]["error"])
+        self.assertTrue({"invalid_pair", "api_unavailable", "talkback_missing"} <= errors)
+        self.assertTrue(errors | {"protect_missing", "entities_missing", "unsupported_device"}
+                        <= set(en["config"]["abort"]))
         for step in ("user", "reconfigure"):
             self.assertEqual(set(en["config"]["step"][step]["data"]), {"camera", "speaker"})
 

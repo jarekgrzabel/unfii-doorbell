@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 
 if TYPE_CHECKING:
@@ -15,6 +16,36 @@ CAMERA_ID = "camera_id"
 SPEAKER_ID = "speaker_id"
 PROTECT = "unifiprotect"
 SUPPORTED_MODELS = {"G4 Doorbell Pro PoE", "UVC G4 Doorbell Pro PoE"}
+
+
+class TargetUnavailable(Exception):
+    """A stable reason code for both setup and WebSocket clients."""
+
+
+def supports_talkback(api) -> bool:
+    """Check client support without asking Protect to open an audio session."""
+    return callable(getattr(api, "create_talkback_session_public", None))
+
+
+def resolve_target(hass: HomeAssistant, camera: er.RegistryEntry, speaker: er.RegistryEntry):
+    """Read the loaded Protect client's own cache. Never expose its credentials."""
+    entry = hass.config_entries.async_get_entry(camera.config_entry_id)
+    if not entry or entry.domain != PROTECT or entry.state.value != "loaded":
+        raise TargetUnavailable("protect_unavailable")
+    for entity in (camera, speaker):
+        state = hass.states.get(entity.entity_id)
+        if not state or state.state == STATE_UNAVAILABLE:
+            raise TargetUnavailable("device_unavailable")
+    api = getattr(getattr(entry, "runtime_data", None), "api", None)
+    if not api or not getattr(api, "has_public_bootstrap", False):
+        raise TargetUnavailable("api_unavailable")
+    mac = camera.unique_id.partition("_")[0].replace(":", "").lower()
+    if len(mac) != 12:
+        raise TargetUnavailable("invalid_pair")
+    for public in api.public_bootstrap.cameras.values():
+        if public.mac.replace(":", "").lower() == mac:
+            return api, public.id
+    raise TargetUnavailable("api_unavailable")
 
 
 def resolve_entities(

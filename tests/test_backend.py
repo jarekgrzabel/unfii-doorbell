@@ -110,7 +110,34 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_contact_from_status(self):
         app.status(self.hass, self.conn, {"id": 1, "type": "unifi_doorbell/status"})
         self.conn.send_result.assert_called_once_with(1, {"ready": True, "camera": "camera.entry",
-            "version": app.VERSION, "call": self.bridge.calls.snapshot()})
+            "version": app.VERSION, "talkback_api": True, "call": self.bridge.calls.snapshot()})
+        self.caller.assert_not_called()
+        self.socket.socket.assert_not_called()
+
+    async def test_prerequisite_errors_and_no_automatic_probes(self):
+        def check_error(expected):
+            self.conn.send_error.reset_mock()
+            app.status(self.hass, self.conn, {"id": 8})
+            self.conn.send_error.assert_called_once_with(8, expected, unittest.mock.ANY)
+            self.conn.send_result.assert_not_called()
+
+        with patch.object(self.hass.config_entries, "async_get_entry", return_value=None):
+            check_error("protect_unavailable")
+        with patch.object(self.hass.states, "get", return_value=NS(state="unavailable")):
+            check_error("device_unavailable")
+        with patch.object(self.api, "has_public_bootstrap", False):
+            check_error("api_unavailable")
+        with patch.object(self.camera, "disabled", True):
+            check_error("invalid_pair")
+        with patch.object(self.api, "create_talkback_session_public", None):
+            app.status(self.hass, self.conn, {"id": 9})
+            data = self.conn.send_result.call_args.args[1]
+            self.assertEqual(data["camera"], "camera.entry")
+            self.assertFalse(data["ready"])
+            self.assertFalse(data["talkback_api"])
+            self.assertIsNone(await self.begin())
+            self.assertEqual(self.bridge.calls.snapshot()["state"], "idle")
+            self.assertFalse(self.conn.subscriptions)
         self.caller.assert_not_called()
         self.socket.socket.assert_not_called()
 
@@ -312,7 +339,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.caller.assert_not_called()
         app.status(self.hass, self.conn, {"id": 2, "type": "unifi_doorbell/status"})
         self.conn.send_result.assert_called_once_with(2, {"ready": True, "camera": "camera.renamed",
-            "version": app.VERSION, "call": self.bridge.calls.snapshot()})
+            "version": app.VERSION, "talkback_api": True, "call": self.bridge.calls.snapshot()})
 
     async def test_speaker_pairing(self):
         for field, value in (("disabled", True), ("device_id", "other"),

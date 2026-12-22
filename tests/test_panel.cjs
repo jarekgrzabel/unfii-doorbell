@@ -192,6 +192,149 @@ test("backend camera is resolved before WebRTC, even without an encoder, and no 
   }
 });
 
+test("diagnostics explain unavailable HA or Protect access without leaking connection details", async () => {
+  for (const [code, expected] of [
+    ["unavailable", /UniFi Doorbell/], ["unauthorized", /speaker control/],
+    ["protect_unavailable", /UniFi Protect/], ["invalid_pair", /G4 Doorbell Pro PoE/],
+    ["device_unavailable", /online/], ["api_unavailable", /API key/],
+  ]) {
+    const { card, audio, elem } = setup({});
+    card.h.callWS = async () => { throw { code, message: "private details" }; };
+    card.isConnected = true;
+    card.launch();
+    await flush();
+    assert.match(elem("#diagProtect").textContent, expected);
+    assert.match(elem("#support").textContent, expected);
+    assert.doesNotMatch(elem("#info").textContent, /private details/);
+    assert.equal(elem("#diagApi").textContent, "Not tested");
+    assert.equal(audio.requests, 0);
+  }
+});
+
+test("unavailable WebRTC, insecure connections and missing browser APIs give specific guidance", async () => {
+  for (const [feature, expected] of [
+    ["none", /go2rtc/], ["isSecureContext", /HTTPS/], ["AudioEncoder", /WebCodecs Opus/],
+    ["AudioContext", /browser with microphone support/],
+  ]) {
+    const { card, audio, elem, context, requests } = setup({});
+    delete context[feature];
+    card.isConnected = true;
+    card.launch();
+    await flush();
+    elem("#diagnostics").open = true;
+    assert.match(elem("#support").textContent, expected);
+    assert.match(elem("#diagVideo").textContent, /go2rtc/);
+    assert.equal(elem("#call").disabled, true);
+    assert.equal(audio.requests, 0);
+    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status", "camera/webrtc/get_client_config"]);
+  }
+});
+
+test("diagnostics distinguish preview, track and packets while retaining older HA modules", async () => {
+  for (const api of [true, false, undefined]) {
+    const { card, audio, elem, context, advance, requests } = setup({});
+    const version = api === undefined ? "0.2.1" : "0.3.0";
+    card.h.callWS = async msg => {
+      requests.push(msg);
+      return { ready: api !== false, camera, talkback_api: api, version };
+    };
+    const tracks = [];
+    let packetsReceived = 7;
+    card.receive = () => {
+      card.rx = { stream: { getAudioTracks: () => tracks }, pc: {
+        async getStats() { return [{ type: "inbound-rtp", kind: "audio", packetsReceived }]; },
+      } };
+    };
+    card.isConnected = true;
+    card.launch();
+    await flush();
+    assert.match(elem("#diagProtect").textContent, /HA access verified/);
+    assert.equal(elem("#diagApi").textContent, api === true ? "Available" :
+      api === false ? card.t("noTalkback") : "Not tested");
+    assert.equal(elem("#backendNote").textContent.includes("0.2.1"), api === undefined);
+    assert.equal(elem("#diagVideo").textContent, "Connecting…");
+    card.rx.live = true;
+    card.buttons();
+    assert.equal(elem("#diagVideo").textContent, "Live · WebRTC");
+    assert.match(elem("#diagAudio").textContent, /No audio track/);
+    assert.equal(elem("#call").disabled, true);
+    await card.startMic(false);
+    tracks.push({ readyState: "live" });
+    card.buttons();
+    assert.equal(elem("#diagAudio").textContent, "Audio track present");
+    assert.equal(elem("#call").disabled, api === false);
+    if (api === false) {
+      assert.match(elem("#support").textContent, /Talkback API missing/);
+      assert.equal(elem("#listen").disabled, false);
+      assert.equal(elem("#test").disabled, false);
+      await card.startMic(false);
+    }
+    context.performance = { now: () => Date.now() };
+    card.watchStream(card.rx, () => true, assert.fail);
+    advance(3000);
+    await flush();
+    assert.equal(elem("#diagAudio").textContent, "Audio track present");
+    await card.rx.stats.cb();
+    assert.match(elem("#diagAudio").textContent, /no recent packets/);
+    packetsReceived++;
+    await card.rx.stats.cb();
+    assert.equal(elem("#diagAudio").textContent, "Receiving audio packets");
+    card.hass = { ...card.h, language: "pl" };
+    assert.match(elem("#diagAudio").textContent, /Odbieram/);
+    assert.equal(audio.requests, 0);
+    assert.equal(requests.length, 1);
+  }
+});
+
+test("a local microphone check can succeed or fail without opening a talkback session", async () => {
+  for (const [sample, result] of [[0, /No sound detected/], [0.1, /Sound detected/], [null, /denied/]]) {
+    const { card, stream, context, elem, requests, advance } = setup({});
+    stream();
+    assert.match(elem("#diagMic").textContent, /Test microphone/);
+    if (sample == null) context.navigator.mediaDevices.getUserMedia = async () => { throw { name: "NotAllowedError" }; };
+    await card.startMic(true);
+    if (sample != null) {
+      card.mic.node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(2880).fill(sample) } });
+      advance(5000);
+    }
+    assert.match(elem("#diagMic").textContent, result);
+    assert.equal(elem("#diagSend").textContent, "Only tested during a call");
+    assert.equal(requests.length, 0);
+  }
+});
+
+test("a rejected Protect session does not claim that the microphone or speaker failed", async () => {
+  const { card, stream, elem, audio } = setup({});
+  stream();
+  card.h.callWS = async () => { throw { code: "talkback_failed" }; };
+  await card.startMic(false);
+  assert.equal(card.mic, null);
+  assert.equal(audio.stops, 1);
+  assert.match(elem("#diagSend").textContent, /talkback access/);
+  assert.match(elem("#diagMic").textContent, /Test microphone/);
+});
+
+test("outbound diagnostic waits for HA acknowledgement and never claims the visitor heard audio", async () => {
+  for (const sent of [true, false]) {
+    const { card, stream, elem } = setup({});
+    stream();
+    await card.startMic(false);
+    assert.equal(elem("#diagSend").textContent, "Only tested during a call");
+    const original = card.h.callWS;
+    card.h.callWS = async msg => {
+      if (!sent && msg.type === "unifi_doorbell/send") throw new Error("transport");
+      return original(msg);
+    };
+    card.mic.node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(2880).fill(0.1) } });
+    await flush();
+    assert.match(elem("#diagSend").textContent, sent ? /HA sent packets.*Confirm sound/ : /UDP 7004/);
+    card.stopMic();
+    assert.match(elem("#diagMic").textContent, /Sound detected/);
+    card.leave();
+    assert.equal(elem("#diagSend").textContent, "Only tested during a call");
+  }
+});
+
 test("no connection or microphone access after a stale or denied status response", async () => {
   for (const canceled of [false, true]) {
     const { card, audio, elem } = setup({});

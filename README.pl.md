@@ -2,48 +2,59 @@
 
 [Dodaj do HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Skonfiguruj w Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell) · [English](README.md)
 
-Karta do rozmowy z gościem przy **G4 Doorbell Pro PoE**. W jednym widoku widzisz obraz z kamery, sprawdzasz, kto rozmawia, rozmawiasz z gościem i opcjonalnie otwierasz bramę. Możesz używać karty w Fully Kiosk Browser bez przełączania aplikacji.
+Zobacz gościa, porozmawiaj z nim i sprawdź na pozostałych ekranach Home Assistanta, kto rozmawia. UniFi Doorbell obsługuje **jeden dzwonek G4 Doorbell Pro PoE** i jedną rozmowę naraz. Opcjonalnie możesz sterować bramą.
 
-**Aktualizacja do 0.2.3** — Pobierz aktualizację w HACS. Przy przejściu z wersji 0.2.x odśwież całą stronę HA na każdym urządzeniu. Jeśli aplikacja nadal pokazuje historię, skorzystaj z instrukcji poniżej. Najbliższy restart Core wczyta nowy kod Pythona. Do tego czasu moduł 0.2.0 lub 0.2.1 może nadal przechowywać w pamięci dziesięć ostatnich połączeń. Przy aktualizacji z 0.1.x restart jest potrzebny do uruchomienia wspólnego statusu.
+**HACS instaluje integrację i kartę w języku polskim i angielskim.** Home Assistant (HA) automatycznie rejestruje kartę. Ty wybierasz, gdzie ją umieścić. Pakiet nie instaluje serwera transmisji, kontenera Docker ani dodatkowych pakietów Pythona.
 
-**Późniejsze zmiany samej karty** — Gdy Core działa już z modułem 0.2.3, po pobraniu zgodnej aktualizacji interfejsu możesz przeładować samą integrację UniFi Doorbell w **Ustawienia → Urządzenia i usługi**, a następnie odświeżyć strony HA. Integracja przy przeładowaniu sprawdza zawartość pliku karty. Zrób to poza rozmową, ponieważ przeładowanie ją zakończy. Zmiany kodu Pythona wymagają restartu Core.
+W [pliku manifest.json](custom_components/unifi_doorbell/manifest.json) HA znajdzie listę wymaganych integracji, w tym UniFi Protect i WebRTC. Połączenie HA z konsolą Protect konfigurujesz samodzielnie. UniFi Doorbell używa tego połączenia. Nie potrzebujesz drugiego klucza API ani aplikacji Protect na telefonie.
 
-## Stan rozmowy na żywo
+## Przed instalacją
 
-Otwórz tę samą kartę na każdym urządzeniu. HA udostępnia bieżący stan rozmowy użytkownikom z dostępem do dzwonka. Integracja nie przechowuje historii połączeń. Rozmowy odebrane w aplikacji Protect są dla niej niewidoczne.
+| Wymaganie | Co sprawdzić |
+| --- | --- |
+| Home Assistant | Core **2026.12.0 lub nowszy**. Możesz skorzystać z HACS / Marketplace lub zainstalować integrację ręcznie. |
+| [UniFi Protect](https://www.home-assistant.io/integrations/unifiprotect/) | Najpierw skonfiguruj oficjalną integrację HA z kluczem API Protect. Konto musi mieć uprawnienia do rozpoczęcia rozmowy. Włącz encje kamery głównej (`camera`) i głośnika (`media_player`) **tego samego dzwonka**. Kamera potrzebuje aktywnego strumienia RTSPS z dźwiękiem. |
+| [WebRTC](https://www.home-assistant.io/integrations/web_rtc/) | HA musi dostarczać do karty **obraz i dźwięk na żywo**. Home Assistant OS i oficjalny Home Assistant Container z `default_config:` zwykle uruchamiają [go2rtc](https://www.home-assistant.io/integrations/go2rtc/) automatycznie. Przy innej konfiguracji sprawdź, czy HA udostępnia WebRTC dla tej kamery. Osobny dodatek WebRTC zwykle jest zbędny. |
+| Sieć | HA przesyła Twój głos przez **UDP 7004** na prywatny adres IPv4 podany przez Protect. Używa nieszyfrowanego Opus/RTP, więc korzystaj z zaufanej sieci lokalnej. Jeśli masz osobne sieci VLAN, sprawdź trasę z HA do tego adresu. Nie przekierowuj portu z internetu. |
+| Każdy telefon, tablet lub przeglądarka | Otwórz HA przez **HTTPS**. Przeglądarka musi obsługiwać kodowanie Opus przez WebCodecs. Zezwól na dostęp do mikrofonu. W Fully Kiosk sprawdź zgodę w Androidzie i w samej przeglądarce. Użytkownik HA musi mieć dostęp do podglądu kamery i sterowania głośnikiem. |
 
-- **Brak aktywnej rozmowy** — Karta nie pokazuje imienia. Po zakończeniu rozmowy wszystkie karty natychmiast wracają do tego stanu. Tak samo wygląda karta otwarta później.
-- **Dzwonienie** — Włącz encję zdarzenia naciśnięcia dzwonka w UniFi Protect dla tego samego urządzenia. Karta pokazuje informację o dzwonieniu przez maksymalnie 45 sekund. Jeśli nikt nie odbierze, komunikat znika.
-- **Łączenie** — Tylko jedna osoba może rozpocząć rozmowę w danym momencie. Podczas nawiązywania połączenia jej imię pozostaje ukryte.
-- **Teraz rozmawia** — Gdy HA wyśle do dzwonka pierwsze pakiety dźwięku, na karcie pojawi się imię z konta HA użytego do odebrania rozmowy. Działa to tak samo na telefonie, tablecie i w przeglądarce. Podgląd, odsłuch i test mikrofonu nie oznaczają odebrania.
+## Pierwsza instalacja
 
-Każdy domownik powinien mieć osobne konto HA. Dla wspólnego tabletu możesz utworzyć użytkownika o nazwie **Tablet**, nadać mu dostęp do podglądu kamery i sterowania głośnikiem, a następnie zalogować się na to konto na tablecie. Jeśli używasz tam osobistego konta, podczas każdej rozmowy z tabletu pojawi się Twoje imię.
-
-## Przygotowanie
-
-- Potrzebujesz HA Core od 2026.12, działającej integracji [UniFi Protect](https://www.home-assistant.io/integrations/unifiprotect/) z dostępem do publicznego API Protect oraz włączonych encji głównej kamery i głośnika tego samego dzwonka. Konto Protect musi móc rozpocząć rozmowę.
-- W HA sprawdź, czy przez WebRTC docierają obraz i dźwięk. Możesz korzystać z wbudowanej integracji go2rtc.
-- Otwórz HA przez HTTPS. Przeglądarka musi obsługiwać mikrofon i kodowanie Opus przez WebCodecs. Na tablecie sprawdź uprawnienia mikrofonu w Androidzie i w Fully. Użytkownik HA musi mieć dostęp do podglądu kamery i sterowania głośnikiem.
-- Integracja obsługuje jeden dzwonek. Dwukierunkową rozmowę potwierdzono w prototypie na Galaxy Tab A8 z Fully Kiosk i HA 2026.12.2.
-
-## Instalacja
-
-1. W HACS otwórz menu **⋮ → Niestandardowe repozytoria**. Wklej `https://github.com/jarekgrzabel/unfii-doorbell` i wybierz kategorię **Integracja**. Zachowaj dokładną pisownię adresu.
-2. Wyszukaj **UniFi Doorbell**, pobierz integrację i uruchom ponownie HA Core.
-3. Otwórz **Ustawienia → Urządzenia i usługi → Dodaj integrację → UniFi Doorbell**. Wybierz kamerę główną i głośnik jednego dzwonka. Do zmiany urządzenia służy później ponowna konfiguracja integracji.
-4. Odśwież przeglądarkę lub Fully. Karta ładuje się automatycznie. W edycji dashboardu wybierz kartę ręczną, najlepiej w widoku typu **Panel**, i wklej poniższy kod.
+1. [Otwórz repozytorium w HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) lub wybierz **HACS → ⋮ → Niestandardowe repozytoria**. Dodaj `https://github.com/jarekgrzabel/unfii-doorbell` w kategorii **Integracja**. Zachowaj dokładną pisownię adresu.
+2. Pobierz **UniFi Doorbell** i uruchom ponownie Home Assistant Core. Przy instalacji ręcznej skopiuj katalog `custom_components/unifi_doorbell` do folderu `custom_components/` w katalogu konfiguracji HA i uruchom ponownie Core.
+3. Otwórz **Ustawienia → Urządzenia i usługi → Dodaj integrację → UniFi Doorbell**. Wybierz kamerę główną i głośnik jednego dzwonka. Konfigurator sprawdza integrację Protect, model, wybrane encje i API rozmowy. Później możesz zmienić wybór w ustawieniach integracji.
+4. Jeśli HA zgłosi **brak WebRTC**, sprawdź strumień kamery i poczekaj na pełny start HA. Zatwierdź formularz z niezaznaczonym polem, żeby ponowić sprawdzanie. Zaznacz pole, jeśli chcesz na razie zapisać konfigurację z samym podglądem. Do rozmowy potrzebujesz WebRTC z dźwiękiem.
+5. Odśwież stronę HA na każdym urządzeniu. W edycji dashboardu dodaj kartę ręczną, najlepiej w widoku typu **Panel**, i wklej poniższy kod. Przy nowej instalacji nie dodawaj osobnego zasobu JavaScript.
 
 ```yaml
 type: custom:unifi-doorbell-live
 ```
 
-Dotychczasowy typ `custom:unifi-doorbell` nadal działa. Jeśli aplikacja zapamiętała starszą wersję karty, dodaj w zasobach dashboardu moduł JavaScript `/unifi_doorbell/unifi-doorbell-live.js?v=0.2.3` i zmień typ karty na `custom:unifi-doorbell-live`. Odśwież stronę HA na każdym urządzeniu. Gdy zacznie działać nowy moduł serwerowy, kartę załaduje automatycznie i dodatkowy zasób będzie można usunąć.
+## Diagnostyka i pierwsza rozmowa
 
-Przy instalacji ręcznej skopiuj katalog `custom_components/unifi_doorbell` do folderu `custom_components/` w konfiguracji HA i kontynuuj od restartu w kroku 2.
+Na każdym urządzeniu rozwiń sekcję **Diagnostyka**. Karta sprawdza połączenie WebRTC i możliwości przeglądarki na tym urządzeniu. Otwarcie panelu lub diagnostyki pozostawia mikrofon wyłączony.
+
+1. Sprawdź, czy widzisz **WebRTC**, liczbę klatek i napis **audio**. Włącz **Odsłuch**, żeby usłyszeć gościa. Sam podgląd zapasowy lub strumień HLS nie wystarcza do uruchomienia rozmowy.
+2. Dotknij **Test mikrofonu** i mów przez pięć sekund. Test pozostaje na urządzeniu.
+3. Wybierz **Rozmawiaj** i zapytaj osobę przy dzwonku, czy Cię słyszy. Wiersz **API rozmowy** informuje, czy klient Protect obsługuje rozmowy. **Głos do dzwonka** pokazuje, czy HA wysłał pakiety. Słyszalność potwierdzi rozmówca.
+4. Dotknij **Zakończ**. Na każdym ekranie powinien pojawić się komunikat **Brak aktywnej rozmowy** bez imienia.
+
+| Objaw | Co zrobić |
+| --- | --- |
+| Brak kamery lub głośnika na liście | Sprawdź, czy oficjalna integracja Protect działa, model jest obsługiwany, a obie encje są włączone i dostępne. |
+| Brak WebRTC lub dźwięku | Sprawdź strumień i ustawienia dźwięku w Protect. Poczekaj na pełny start HA i wybierz **Ponów połączenie**. Jeśli HA udostępnia tylko HLS, sprawdź konfigurację WebRTC. Przeładowanie go2rtc może przerwać inne podglądy kamer. |
+| Przycisk **Rozmawiaj** jest nieaktywny lub gość Cię nie słyszy | Sprawdź HTTPS, dostęp do mikrofonu, obsługę Opus, uprawnienia użytkownika HA do encji, uprawnienia w Protect i trasę UDP. Kamera może zgłaszać `two_way_audio: false`, bo UniFi Doorbell przesyła Twój głos osobno. |
+| Brak karty | Sprawdź, czy integracja UniFi Doorbell jest skonfigurowana, i odśwież całą stronę HA. Po aktualizacji sprawdź też instrukcję dotyczącą zasobów poniżej. |
+
+## Stan rozmowy na żywo
+
+W HA włącz encję **zdarzenia naciśnięcia dzwonka** z integracji UniFi Protect dla tego samego urządzenia. Komunikat o dzwonieniu będzie widoczny przez maksymalnie 45 sekund. Podczas łączenia imię pozostaje ukryte. Po wysłaniu przez HA pierwszych pakietów dźwięku obok **Teraz rozmawia** pojawi się imię z zalogowanego konta HA. Podgląd, odsłuch i test mikrofonu pozostawiają innym możliwość odebrania.
+
+Korzystajcie z osobnych kont HA. Na wspólnym panelu możesz zalogować się jako osobny użytkownik **Tablet** z dostępem do podglądu kamery i sterowania głośnikiem. Rozmowy odebrane bezpośrednio w aplikacji Protect są dla integracji niewidoczne.
 
 ## Opcje karty
 
-Wszystkie opcje są niezależne. Podstaw własne identyfikatory encji i adres widoku. Usuń niepotrzebne wiersze.
+Podstaw własne identyfikatory encji i adres widoku. Pomiń niepotrzebne opcje.
 
 ```yaml
 type: custom:unifi-doorbell-live
@@ -51,26 +62,23 @@ gate: cover.example_gate
 back_path: /lovelace/overview
 ```
 
-- `gate` udostępnia przycisk dla zamkniętej bramy typu `cover`, która obsługuje otwieranie. Dopiero **Otwórz teraz** wysyła fizyczne polecenie w imieniu użytkownika HA. Potwierdzenie wygasa po 10 sekundach.
-- `ring` działa tylko ze starszą wersją integracji bez statusu na żywo (0.1.x). W wersji 0.2.3 możesz pominąć wpis `ring: event.example_doorbell`.
+- `gate` dodaje dwuetapowe otwieranie zamkniętej bramy typu `cover`, która obsługuje otwieranie. **Otwórz teraz** wysyła rzeczywiste polecenie `cover.open_cover` w imieniu zalogowanego użytkownika. Potwierdzenie wygasa po dziesięciu sekundach. Wybierz **Anuluj**, żeby sprawdzić przycisk bez poruszania bramą.
 - `back_path` dodaje przycisk **Wróć**. Kończy rozmowę i wraca do wskazanego widoku HA.
-- `source` pozwala ręcznie ustawić typ urządzenia na `tablet`, `phone` lub `browser`. Karta użyje typu urządzenia jako podpisu odbierającego tylko wtedy, gdy imię z konta HA jest niedostępne. We wspólnym widoku pomiń tę opcję.
+- `source` pozwala wskazać typ urządzenia `tablet`, `phone` lub `browser`, gdy HA nie podaje imienia. We wspólnym widoku pomiń tę opcję.
+- `ring` jest przydatne wyłącznie w wersjach 0.1.x. Nowsze wersje automatycznie rozpoznają włączoną encję dzwonienia.
 
-Odebranie rozmowy nie otwiera bramy. Integracja nie wysyła powiadomień na telefony i zachowuje dotychczasowe automatyzacje. Do wybudzania tabletu i otwierania widoku po naciśnięciu dzwonka potrzebujesz osobnej automatyzacji.
+Odebranie rozmowy nie otwiera bramy. Powiadomienia na telefon, wybudzanie tabletu i otwieranie widoku po naciśnięciu dzwonka wymagają osobnych automatyzacji.
 
-## Pierwsza rozmowa
+## Aktualizacja do 0.3.0
 
-1. Sprawdź liczbę klatek i napis **audio**. Włącz **Odsłuch**.
-2. Wybierz **Test mikrofonu** i mów przez pięć sekund. Ten test pozostaje na urządzeniu.
-3. Poproś kogoś o naciśnięcie dzwonka. Na jednym telefonie wybierz **Rozmawiaj** i zamień kilka słów z gościem. Na drugim telefonie i tablecie sprawdź, czy widać imię osoby, która odebrała. Licznik potwierdza wysłanie ramek przez HA. Słyszalność potwierdzi rozmówca.
-4. Żeby sprawdzić sterowanie bez poruszania bramą, wybierz **Otwórz bramę → Anuluj**. Dotknij **Zakończ**. Sprawdź, czy na wszystkich urządzeniach widać **Brak aktywnej rozmowy** bez imienia, również po odświeżeniu widoku. Powtórz próbę na tablecie i podczas rozmowy sprawdź imię na obu telefonach.
+- **Z wersji 0.2.x** — Pobierz aktualizację w HACS i odśwież całą stronę HA na każdym urządzeniu. Nowa karta może działać z poprzednim modułem do najbliższego planowanego restartu Core. HACS może pokazywać oczekujący restart. Nowe kontrole w konfiguratorze i pełna diagnostyka po stronie HA wymagają uruchomienia modułu 0.3.0. Przy przejściu z 0.1.x uruchom ponownie Core, aby włączyć wspólny status rozmowy.
+- **Jeżeli aplikacja nadal wyświetla starą kartę** — Użyj typu `custom:unifi-doorbell-live`. Tylko w razie potrzeby ustaw adres modułu JavaScript w zasobach dashboardu na `/unifi_doorbell/unifi-doorbell-live.js?v=0.3.0`. Jeśli zasób dodano już ręcznie, zmień jego adres bez tworzenia duplikatu. Odśwież każdą aplikację. Kiedy nowy moduł serwerowy zacznie ładować kartę automatycznie, usuń dodatkowy ręczny wpis.
+- **Zmiany samej karty zgodne z działającym modułem** — Od wersji 0.2.2 możesz przeładować samą integrację UniFi Doorbell w **Ustawienia → Urządzenia i usługi** i odświeżyć stronę HA. Poczekaj na zakończenie rozmowy. Zmiany w kodzie Pythona zaczną działać po restarcie Core.
 
-## Prywatność i rozwiązywanie problemów
+## Prywatność i pomoc
 
-Głos dociera z przeglądarki do HA przez uwierzytelnione połączenie. HA używa istniejącego klienta Protect. Odcinek od HA do dzwonka wykorzystuje nieszyfrowany Opus/RTP w zaufanej sieci lokalnej na prywatny adres IPv4 i port UDP 7004. Nie wystawiaj portu do internetu. Integracja nie nagrywa dźwięku i nie zmienia ustawień nagrywania Protect.
+Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.3.0 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
 
-Mikrofon uruchamiasz przyciskiem. Zakończenie rozmowy, ukrycie karty lub rozłączenie zatrzymuje nadawanie. Limit rozmowy wynosi dwie minuty. HA zamyka sesję po czterech sekundach bez ramek.
+Rozłączenie, ukrycie karty lub utrata połączenia kończy nadawanie. Rozmowa trwa do dwóch minut. HA zamyka sesję po czterech sekundach bez ramek dźwięku.
 
-- **Brak WebRTC** — poczekaj na pełny start HA i wybierz **Ponów połączenie**. Jeżeli pozostał tylko HLS, w testach pomogło przeładowanie wpisu go2rtc. Może to na chwilę przerwać inne podglądy kamer. Wbudowana kamera może nadal zgłaszać `two_way_audio: false`, bo głos do dzwonka wysyła osobna integracja.
-- **Nieaktywne Rozmawiaj** — sprawdź HTTPS, obsługę Opus, uprawnienia do mikrofonu, dostęp do encji i odbiór dźwięku z kamery.
-- **Brak karty** — sprawdź konfigurację integracji i przeładuj całą stronę. Nie dodawaj drugiego zasobu JavaScript.
+W zgłoszeniu podaj wersje HA, Protect, przeglądarki i HACS oraz widoczny błąd. Pomiń dane logowania, prywatne adresy, wizerunki gości i dane sesji.
