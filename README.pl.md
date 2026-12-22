@@ -37,7 +37,7 @@ Na każdym urządzeniu rozwiń sekcję **Diagnostyka**. Karta sprawdza połącze
 1. Sprawdź, czy widzisz **WebRTC**, liczbę klatek i napis **audio**. Włącz **Odsłuch**, żeby usłyszeć gościa. Sam podgląd zapasowy lub strumień HLS nie wystarcza do uruchomienia rozmowy.
 2. Dotknij **Test mikrofonu** i mów przez pięć sekund. Test pozostaje na urządzeniu.
 3. Wybierz **Rozmawiaj** i zapytaj osobę przy dzwonku, czy Cię słyszy. Wiersz **API rozmowy** informuje, czy klient Protect obsługuje rozmowy. **Głos do dzwonka** pokazuje, czy HA wysłał pakiety. Słyszalność potwierdzi rozmówca.
-4. Dotknij **Zakończ**. Na każdym ekranie powinien pojawić się komunikat **Brak aktywnej rozmowy** bez imienia.
+4. Dotknij **Zakończ**. Otwarte karty powinny pokazać komunikat **Brak aktywnej rozmowy** bez imienia. Tablet, który automatycznie wyświetlił domofon, wróci do poprzedniego panelu.
 
 | Objaw | Co zrobić |
 | --- | --- |
@@ -76,6 +76,22 @@ Po włączeniu Live Activities naciśnięcie dzwonka wywołuje zwykłe powiadomi
 
 Dostarczenie, aktualizacja i usunięcie powiadomień mogą się opóźnić lub nie powieść. Bieżący stan rozmowy sprawdzisz na karcie.
 
+## Tablet z Fully Kiosk
+
+Możesz podłączyć **jeden tablet z Androidem**, nawet jeśli nie korzystasz z powiadomień na telefonach. Włącz encję dzwonienia w UniFi Protect. Wyłącz inne automatyzacje, które otwierają domofon na tym tablecie.
+
+1. W Fully Kiosk Browser włącz **Remote Admin** (wymaga Fully Plus). Dodaj w HA oficjalną integrację [Fully Kiosk Browser](https://www.home-assistant.io/integrations/fully_kiosk/). Zaloguj się do HA w Fully. Sprawdź, czy konto tabletu ma dostęp do panelu domofonu, podglądu kamery i sterowania głośnikiem.
+2. Otwórz **Ustawienia → Urządzenia i usługi → UniFi Doorbell → Konfiguruj**. Wybierz **Tablet z Fully Kiosk** (`tablet_id`). W polu **Adres Home Assistanta na tablecie** (`tablet_origin`) podaj ten sam zaufany adres HTTPS, którego używasz w Fully, np. `https://ha.example.org:8123`. W razie potrzeby uwzględnij port. Pomiń dane logowania, ścieżkę i parametry.
+3. W polu **Ścieżka do widoku domofonu** (`dashboard_path`) wpisz ścieżkę do karty, np. `/lovelace/doorbell`. Telefony i tablet korzystają z tej samej ścieżki. Zapisz ustawienia. Aby wyłączyć automatyczne przełączanie, usuń zaznaczenie tabletu.
+
+### Próba z dzwonkiem
+
+1. Otwórz w Fully inny panel HA i poczekaj, aż ekran zgaśnie. Naciśnij dzwonek. Tablet powinien się wybudzić, w razie potrzeby wyłączyć wygaszacz i wyświetlić Fully na pierwszym planie. Karta domofonu wypełni okno przeglądarki. Mikrofon pozostanie wyłączony, a brama w dotychczasowym położeniu.
+2. Odbierz na tablecie lub telefonie i zakończ rozmowę. Tablet powinien wrócić do panelu widocznego przed dzwonieniem. Możesz też wybrać **Wróć** albo odczekać 45 sekund bez odbierania.
+3. Podczas kolejnej próby przejdź ręcznie do innego widoku. Automatyczny powrót działa tylko wtedy, gdy tablet nadal pokazuje widok oznaczony przez integrację. Jeśli poprzednia ścieżka była nieobsługiwana, tablet wróci do strony głównej HA pod skonfigurowanym adresem. Fully zachowuje ustawienia detekcji ruchu i wygaszania ekranu. Integracja nie wymusza wyłączenia ekranu.
+
+Administrator HA może uruchomić 25-sekundowy podgląd poleceniem WebSocket `unifi_doorbell/tablet_test`. Próba wybudza tablet bez wysyłania powiadomień na telefony i bez włączania mikrofonu. Naciśnięcie dzwonka ma pierwszeństwo przed testem.
+
 ## Opcje karty
 
 Podstaw własne identyfikatory encji i adres widoku. Pomiń niepotrzebne opcje.
@@ -87,21 +103,19 @@ back_path: /lovelace/overview
 ```
 
 - `gate` dodaje dwuetapowe otwieranie zamkniętej bramy typu `cover`, która obsługuje otwieranie. **Otwórz teraz** wysyła rzeczywiste polecenie `cover.open_cover` w imieniu zalogowanego użytkownika. Potwierdzenie wygasa po dziesięciu sekundach. Wybierz **Anuluj**, żeby sprawdzić przycisk bez poruszania bramą.
-- `back_path` dodaje przycisk **Wróć**. Kończy rozmowę i wraca do wskazanego widoku HA.
+- `back_path` wskazuje widok HA dla przycisku **Wróć** na ręcznie otwartej karcie. W widoku otwartym automatycznie tablet wraca do poprzedniego panelu.
 - `source` pozwala wskazać typ urządzenia `tablet`, `phone` lub `browser`, gdy HA nie podaje imienia. We wspólnym widoku pomiń tę opcję.
 - `ring` jest przydatne wyłącznie w wersjach 0.1.x. Nowsze wersje automatycznie rozpoznają włączoną encję dzwonienia.
 
-Odebranie rozmowy nie otwiera bramy. Powiadomienia na telefonach działają niezależnie od tabletu. Wybudzanie tabletu i automatyczne otwieranie widoku po naciśnięciu dzwonka nadal wymagają osobnych automatyzacji.
+## Aktualizacja do 0.5.0
 
-## Aktualizacja do 0.4.1
-
-- **Z wcześniejszych wersji** — Pobierz aktualizację w HACS, uruchom ponownie Core i odśwież całą stronę HA na każdym urządzeniu. Integracja zachowa telefony wybrane w 0.4.0. Po uruchomieniu Core z wersją 0.4.1 wybierz **Konfiguruj** i włącz Live Activities dla wybranych iPhone’ów.
-- **Jeżeli aplikacja nadal wyświetla starą kartę** — Użyj typu `custom:unifi-doorbell-live`. Tylko w razie potrzeby ustaw adres modułu JavaScript w zasobach dashboardu na `/unifi_doorbell/unifi-doorbell-live.js?v=0.4.1`. Jeśli zasób dodano już ręcznie, zmień jego adres bez tworzenia duplikatu. Odśwież każdą aplikację. Kiedy nowy moduł serwerowy zacznie ładować kartę automatycznie, usuń dodatkowy ręczny wpis.
+- **Z wcześniejszych wersji** — Pobierz wersję 0.5.0 w HACS, raz uruchom ponownie Core i odśwież stronę HA na każdym urządzeniu, także w Fully. Integracja zachowa ustawienia telefonów. Aby włączyć obsługę tabletu, wybierz **Konfiguruj** i wykonaj opisane wyżej kroki.
+- **Jeżeli aplikacja nadal wyświetla starą kartę** — Użyj typu `custom:unifi-doorbell-live`. Tylko w razie potrzeby ustaw adres modułu JavaScript w zasobach dashboardu na `/unifi_doorbell/unifi-doorbell-live.js?v=0.5.0`. Jeśli zasób dodano już ręcznie, zmień jego adres bez tworzenia duplikatu. Odśwież każdą aplikację. Kiedy nowy moduł serwerowy zacznie ładować kartę automatycznie, usuń dodatkowy ręczny wpis.
 - **Zmiany samej karty zgodne z działającym modułem** — Od wersji 0.2.2 możesz przeładować samą integrację UniFi Doorbell w **Ustawienia → Urządzenia i usługi** i odświeżyć stronę HA. Poczekaj na zakończenie rozmowy. Zmiany w kodzie Pythona zaczną działać po restarcie Core.
 
 ## Prywatność i pomoc
 
-Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.4.1 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
+Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.5.0 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
 
 Rozłączenie, ukrycie karty lub utrata połączenia kończy nadawanie. Rozmowa trwa do dwóch minut. HA zamyka sesję po czterech sekundach bez ramek dźwięku.
 

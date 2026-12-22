@@ -13,6 +13,8 @@ from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.selector import (
     BooleanSelector,
+    DeviceSelector,
+    DeviceSelectorConfig,
     EntitySelector,
     EntitySelectorConfig,
     SelectOptionDict,
@@ -24,6 +26,7 @@ from homeassistant.helpers.selector import (
 
 from .const import DOMAIN
 from .notifications import valid_dashboard_path
+from .tablet import resolve_tablet, valid_origin
 from .targets import (
     CAMERA_ID,
     PROTECT,
@@ -105,7 +108,7 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
-        """Phone settings take effect on the next ring without a reload."""
+        """Phone and tablet settings take effect on the next ring without a reload."""
         return DoorbellOptionsFlow()
 
     async def async_step_user(
@@ -187,7 +190,7 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class DoorbellOptionsFlow(OptionsFlow):
-    """Opt in to doorbell notifications on selected Companion App devices."""
+    """Choose Companion App notifications and an optional Fully Kiosk tablet."""
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -209,16 +212,26 @@ class DoorbellOptionsFlow(OptionsFlow):
 
         if user_input is not None:
             path = user_input.get("dashboard_path", "").strip()
-            if (selected or path) and not valid_dashboard_path(path):
+            tablet = user_input.get("tablet_id", "")
+            if (selected or tablet or path) and not valid_dashboard_path(path):
                 errors["dashboard_path"] = "invalid_dashboard_path"
+            if tablet:
+                origin = user_input.get("tablet_origin", "").strip().removesuffix("/")
+                if not valid_origin(origin):
+                    errors["tablet_origin"] = "invalid_tablet_origin"
+                if resolve_tablet(self.hass, tablet) is None:
+                    errors["tablet_id"] = "tablet_unavailable"
             if not errors:
-                return self.async_create_entry(data={
+                options = {
                     "notify_services": selected,
                     "live_services": live,
                     "dashboard_path": path,
                     "notify_image": user_input.get("notify_image", False),
                     "notify_language": user_input.get("notify_language", language),
-                })
+                }
+                if tablet:
+                    options.update(tablet_id=tablet, tablet_origin=origin)
+                return self.async_create_entry(data=options)
 
         schema = probatio.Schema({
             probatio.Optional("notify_services", default=list): SelectSelector(
@@ -227,6 +240,10 @@ class DoorbellOptionsFlow(OptionsFlow):
             probatio.Optional("live_services", default=list): SelectSelector(
                 SelectSelectorConfig(options=services, multiple=True, mode=SelectSelectorMode.LIST)
             ),
+            probatio.Optional("tablet_id"): DeviceSelector(
+                DeviceSelectorConfig(filter={"integration": "fully_kiosk"})
+            ),
+            probatio.Optional("tablet_origin"): TextSelector(),
             probatio.Optional("dashboard_path"): TextSelector(),
             probatio.Optional("notify_image", default=False): BooleanSelector(),
             probatio.Required("notify_language", default=language): SelectSelector(

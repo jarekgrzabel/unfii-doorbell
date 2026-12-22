@@ -116,11 +116,12 @@ class ConfigFlowTests(unittest.TestCase):
 @unittest.skipUnless(find_spec("homeassistant"), "Requires Home Assistant Core")
 class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
-        from custom_components.unifi_doorbell.config_flow import UniFiDoorbellConfigFlow
+        from custom_components.unifi_doorbell import config_flow as cf
 
         self.entry = SimpleNamespace(entry_id="doorbell", options={})
-        self.assertTrue(UniFiDoorbellConfigFlow.async_supports_options_flow(self.entry))
-        self.flow = UniFiDoorbellConfigFlow.async_get_options_flow(self.entry)
+        self.assertTrue(cf.UniFiDoorbellConfigFlow.async_supports_options_flow(self.entry))
+        self.flow = cf.UniFiDoorbellConfigFlow.async_get_options_flow(self.entry)
+        self.resolve_tablet = self.enterContext(patch.object(cf, "resolve_tablet"))
         self.flow.handler = self.entry.entry_id
         self.services = {"notify": dict.fromkeys(("mobile_app_one", "mobile_app_two", "email", "notify"))}
         self.flow.hass = SimpleNamespace(
@@ -134,6 +135,16 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
             "dashboard_path": "/lovelace/doorbell",
             "notify_language": "en",
             "notify_image": True,
+        }
+        self.tablet = {
+            "tablet_id": "a" * 32,
+            "tablet_origin": "https://ha.example.org:8123",
+        }
+
+    def suggestions(self, form):
+        return {
+            key.schema: key.description["suggested_value"] for key in form["data_schema"].schema
+            if key.description and "suggested_value" in key.description
         }
 
     async def test_opt_in_and_clear_all(self):
@@ -150,10 +161,8 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
 
         self.entry.options = result["data"]
         form = await self.flow.async_step_init()
-        suggested = {
-            key.schema: key.description["suggested_value"] for key in form["data_schema"].schema
-        }
-        self.assertEqual(suggested, self.options)
+        self.assertEqual(self.suggestions(form), self.options)
+        self.resolve_tablet.assert_not_called()
         disabled = await self.flow.async_step_init(
             form["data_schema"]({**self.options, "notify_services": []})
         )
@@ -164,13 +173,60 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
         previous = {k: v for k, v in self.options.items() if k != "live_services"}
         self.entry.options = previous
         form = await self.flow.async_step_init()
-        suggested = {
-            key.schema: key.description["suggested_value"] for key in form["data_schema"].schema
-        }
         expected = {**previous, "live_services": []}
-        self.assertEqual(suggested, expected)
+        self.assertEqual(self.suggestions(form), expected)
         saved = await self.flow.async_step_init(form["data_schema"](previous))
         self.assertEqual(saved["data"], expected)
+
+    async def test_tablet_roundtrip_preserves_phone_options_and_allows_clear(self):
+        self.entry.options = self.options.copy()
+        form = await self.flow.async_step_init()
+        self.assertEqual(self.suggestions(form), self.options)
+        self.resolve_tablet.assert_not_called()
+        expected = {**self.options, **self.tablet}
+        values = form["data_schema"]({**expected, "tablet_origin": f" {self.tablet['tablet_origin']}/ "})
+        result = await self.flow.async_step_init(values)
+        self.resolve_tablet.assert_called_once_with(self.flow.hass, self.tablet["tablet_id"])
+        self.assertEqual(result["data"], expected)
+
+        self.entry.options = result["data"]
+        form = await self.flow.async_step_init()
+        self.assertEqual(self.suggestions(form), expected)
+        # Clearing the picker can leave its former server address in the form.
+        self.resolve_tablet.reset_mock()
+        cleared = await self.flow.async_step_init(form["data_schema"]({
+            **self.options, "tablet_origin": self.tablet["tablet_origin"],
+        }))
+        self.assertEqual(cleared["data"], self.options)
+        self.resolve_tablet.assert_not_called()
+
+    async def test_tablet_only_and_shared_path_validation(self):
+        self.services.clear()
+        form = await self.flow.async_step_init()
+        for path in ("", "https://other.example.org", "//bad", "/../admin", "/foo?query=1"):
+            result = await self.flow.async_step_init(form["data_schema"]({
+                **self.tablet, "dashboard_path": path,
+            }))
+            self.assertEqual(result["errors"]["dashboard_path"], "invalid_dashboard_path", path)
+        values = form["data_schema"]({**self.tablet, "dashboard_path": "/lovelace/doorbell"})
+        result = await self.flow.async_step_init(values)
+        self.assertEqual(result["data"], values)
+        self.assertEqual(result["data"]["notify_services"], [])
+        self.assertEqual(result["data"]["live_services"], [])
+
+    async def test_tablet_requires_valid_origin_and_loaded_fully_kiosk_device(self):
+        form = await self.flow.async_step_init()
+        values = {**self.options, **self.tablet}
+        for origin in ("", "http://ha.example.org", "//ha.example.org", "https://ha.example.org/other",
+                       "https://login@ha.example.org", "https://ha.example.org?x=1", "https://ha.example.org/#x"):
+            result = await self.flow.async_step_init(form["data_schema"]({
+                **values, "tablet_origin": origin,
+            }))
+            self.assertEqual(result["errors"]["tablet_origin"], "invalid_tablet_origin", origin)
+        self.resolve_tablet.return_value = None
+        result = await self.flow.async_step_init(form["data_schema"](values))
+        self.assertEqual(result["errors"]["tablet_id"], "tablet_unavailable")
+        self.assertEqual(self.suggestions(result), values)
 
     async def test_live_activities_never_add_recipients(self):
         form = await self.flow.async_step_init()
@@ -238,8 +294,9 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         url = hass.data[doorbell.DOMAIN].card_url
         self.assertEqual(urls, {url})
         handlers = hass.data[websocket_api.DOMAIN]
-        self.assertEqual(set(handlers), {f"unifi_doorbell/{cmd}" for cmd in
-                                        ("status", "subscribe", "start", "send", "stop")})
+        self.assertEqual(set(handlers), {f"unifi_doorbell/{cmd}" for cmd in (
+            "status", "subscribe", "start", "send", "stop", "tablet_test", "tablet_return",
+        )})
         msg = {"id": 1, "type": "unifi_doorbell/start", "camera": "camera.entry"}
         self.assertEqual(handlers[msg["type"]][1](msg), msg)
         for source in ("phone", "tablet", "browser"):

@@ -1,2 +1,2 @@
 // Compatibility entry point for dashboards still loading the original resource.
-import "./unifi-doorbell-live.js?v=0.4.1";
+import "./unifi-doorbell-live.js?v=0.5.0";

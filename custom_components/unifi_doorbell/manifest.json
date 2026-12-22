@@ -1,6 +1,7 @@
 {
   "domain": "unifi_doorbell",
   "name": "UniFi Doorbell",
+  "after_dependencies": ["fully_kiosk"],
   "categories": ["security_safety.doorbells_intercoms"],
   "codeowners": ["@jarekgrzabel"],
   "config_flow": true,
@@ -12,5 +13,5 @@
   "issue_tracker": "https://github.com/jarekgrzabel/unfii-doorbell/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.4.1"
+  "version": "0.5.0"
 }

@@ -48,11 +48,13 @@
   "options": {
     "step": {
       "init": {
-        "title": "Doorbell notifications",
-        "description": "Choose trusted phones with access to the doorbell dashboard, camera and speaker. Tap the alert or Live Activity on your phone to open the card. Tap Talk to turn on the microphone.",
+        "title": "Doorbell notifications and tablet",
+        "description": "Choose phones, a tablet or both. Each device needs access to the doorbell dashboard, camera and speaker. Tap Talk on the card to turn on the microphone.",
         "data": {
           "notify_services": "Phones",
           "live_services": "Live Activities (iPhone)",
+          "tablet_id": "Fully Kiosk tablet",
+          "tablet_origin": "Home Assistant address on the tablet",
           "dashboard_path": "Doorbell dashboard path",
           "notify_image": "Show a camera image in the notification",
           "notify_language": "Notification language"
@@ -60,13 +62,17 @@
         "data_description": {
           "notify_services": "Clear all selections to turn notifications off. If a phone is missing, open the Home Assistant Companion App on it and allow notifications.",
           "live_services": "Select phones from the list above. Enable Live Activities for Home Assistant on iOS 17.2 or later. The app must be able to reach HA. The Lock Screen shows an incoming call without a countdown. The timer starts when someone answers. Alerts mirrored to Apple Watch have no buttons. Other phones keep their buttons.",
-          "dashboard_path": "For example, /lovelace/doorbell. Enter the path to the view with the card, without the server address or query parameters.",
+          "tablet_id": "Set up Fully Kiosk Browser in HA first. On a ring the tablet wakes and shows the intercom full screen. It returns to the previous dashboard when the call ends or goes unanswered. Clear this selection to turn the feature off.",
+          "tablet_origin": "Enter the HTTPS address used by Fully Kiosk, including the port if needed, e.g. https://ha.example.org:8123. Enter the dashboard path separately.",
+          "dashboard_path": "Enter the path to the view with the card for phones and the tablet, e.g. /lovelace/doorbell. Omit the server address and query parameters.",
           "notify_image": "The visitor's image may appear on the lock screen and a paired watch."
         }
       }
     },
     "error": {
       "phone_unavailable": "A selected phone is no longer available. Check the list before saving.",
+      "tablet_unavailable": "Choose a device from a loaded Fully Kiosk Browser integration, or clear the tablet selection.",
+      "invalid_tablet_origin": "Enter the HTTPS address of Home Assistant without login details, a path or parameters, e.g. https://ha.example.org:8123.",
       "invalid_dashboard_path": "Enter a local dashboard path starting with a single slash, such as /lovelace/doorbell."
     }
   }

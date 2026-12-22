@@ -94,6 +94,34 @@ button{min-height:47px}
 aside{gap:8px}
 .feed{max-height:calc(100dvh - 275px)}
 }
+/* The same panel moves to the browser's top layer for a Fully session. */
+main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;height:100dvh;
+ min-height:0;max-height:none;max-width:none;overflow:auto;overscroll-behavior:contain;
+ margin:0;padding:12px;border:0;color:inherit}
+.tablet #back{min-height:48px}
+.tablet #diagnostics,.tablet #test{display:none}
+@media(orientation:portrait){
+ .tablet article{grid-template-columns:1fr}
+ .tablet aside{grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
+ .tablet .feed{max-height:48dvh}
+}
+@media(min-width:721px) and (orientation:landscape){
+ main.tablet{display:grid;grid-template-columns:auto minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr);align-items:center;gap:12px}
+ .tablet header,.tablet section,.tablet aside{display:contents}
+ .tablet h1{grid-area:1/1}
+ .tablet #notice{grid-area:1/2;justify-self:center;margin:0}
+ .tablet #back{grid-area:1/3}
+ .tablet article{grid-area:2/1/3/-1;align-self:stretch;grid-template-columns:minmax(0,1fr) clamp(264px,27vw,352px);
+  grid-template-rows:auto auto 1fr auto;gap:12px}
+ .tablet .feed{grid-area:1/1/-1/2;align-self:stretch;min-height:0;max-height:none;aspect-ratio:auto}
+ .tablet section>.buttons{grid-area:1/2;flex-flow:column-reverse nowrap;align-items:stretch;margin:0}
+ .tablet section>.buttons button{min-height:54px;min-height:clamp(54px,9dvh,76px);flex:auto;font-size:1.12em}
+ .tablet .box{grid-area:2/2;padding:12px}
+ .tablet .meter{margin:8px 0}
+ .tablet #info{grid-area:3/2;margin:0}
+ .tablet #gate{grid-area:4/2}
+ .tablet #state{margin:2px 0 8px}
+}
 </style>
 <main>
 <header>
@@ -160,6 +188,7 @@ aside{gap:8px}
   // English fallback and Polish. The template is static, all values use textContent.
   const labels = {
     title: ["Video doorbell", "Wideodomofon"],
+    tabletTest: ["Tablet test", "Test tabletu"],
     back: ["Back", "Wróć"],
     ring: ["Ringing · No one has answered yet", "Ktoś dzwoni · Jeszcze nikt nie odebrał"],
     idle: ["No active call", "Brak aktywnej rozmowy"],
@@ -274,15 +303,15 @@ aside{gap:8px}
       // state, and a trusted tap on the card is still needed for the mic.
       this.navigation = () => {
         const params = new URLSearchParams(window.location.search);
-        this.answerRequested = params.get("unifi_doorbell") === "answer";
+        const action = params.get("unifi_doorbell");
+        const id = params.get("ud_session");
+        const session = action === "tablet" && /^[0-9a-f]{16}$/.test(id) ? id : null;
+        if (session !== this.dismissedTablet) this.dismissedTablet = null;
+        this.setTablet(session === this.dismissedTablet ? null : session, params.get("ud_test") === "1");
+        this.answerRequested = action === "answer";
         this.buttons();
       };
-      this.el("#back").onclick = () => {
-        if (!this.config?.back_path) return;
-        this.leave();
-        history.pushState(null, "", this.config.back_path);
-        window.dispatchEvent(new CustomEvent("location-changed"));
-      };
+      this.el("#back").onclick = event => this.goBack(event);
       this.el("#listen").onclick = () => this.listen(this.video.muted);
       for (const id of ["test", "call"]) {
         this.el("#" + id).onclick = event => {
@@ -312,7 +341,7 @@ aside{gap:8px}
       }
       this.config = { gate, ring, back_path, source };
       this.el("#gate").hidden = !gate;
-      this.el("#back").hidden = !back_path;
+      this.el("#back").hidden = !back_path && !this.tabletSession;
       this.resetGate("");
       this.updateGate();
       this.updateRing();
@@ -352,7 +381,65 @@ aside{gap:8px}
       document.removeEventListener("visibilitychange", this.visibility);
       window.removeEventListener("location-changed", this.navigation);
       window.removeEventListener("popstate", this.navigation);
+      this.setTablet(null);
       this.leave();
+    }
+
+    setTablet(session, test = false) {
+      test = !!session && test;
+      if ((this.tabletSession || null) === session && !!this.tabletTest === test) return;
+      const main = this.el("main");
+      this.tabletSession = session;
+      this.tabletTest = test;
+      this.stopMic();
+      this.video.muted = true;
+      this.resetGate("");
+      this.updateGate();
+      this.el("#back").hidden = !session && !this.config?.back_path;
+      this.el("#back").disabled = false;
+      this.el("article").inert = false;
+      main.classList.toggle("tablet", !!session);
+      // Popovers escape HA's stacking contexts without starting a second
+      // player. Older WebViews fall back to the fixed CSS layout.
+      if (session && main.showPopover) {
+        main.setAttribute("popover", "manual");
+        try { main.showPopover(); }
+        catch { main.removeAttribute("popover"); }
+      } else if (!session) {
+        main.removeAttribute("popover");
+      }
+      this.renderCalls();
+    }
+
+    async goBack(event) {
+      const session = this.tabletSession;
+      if (session) {
+        const back = this.el("#back");
+        if (!event.isTrusted || document.hidden || back.disabled) return;
+        back.disabled = true;
+        this.el("article").inert = true;
+        this.resetGate("");
+        let timer, returned = false;
+        try {
+          // Ask Fully to restore its saved URL before ending a local call
+          // (which itself triggers automatic restoration on the server).
+          const result = this.rpc("tablet_return", { session });
+          this.stopMic();
+          // Don't trap the user in fullscreen if the HA connection stalls.
+          const timeout = new Promise(resolve => { timer = setTimeout(resolve, 15000); });
+          returned = (await Promise.race([result, timeout]))?.returned === true;
+        } catch { /* use only the validated local fallback below */ }
+        finally { clearTimeout(timer); }
+        if (this.tabletSession !== session || !back.disabled) return;
+        this.dismissedTablet = session;
+        this.setTablet(null);
+        this.buttons();
+        if (returned || document.hidden || new URLSearchParams(window.location.search).get("ud_session") !== session) return;
+      }
+      if (!this.config?.back_path) return;
+      this.leave();
+      history.pushState(null, "", this.config.back_path);
+      window.dispatchEvent(new CustomEvent("location-changed"));
     }
 
     t(key) { return labels[key][this.language || 0]; }
@@ -377,6 +464,7 @@ aside{gap:8px}
     }
 
     callSource() {
+      if (this.tabletSession) return "tablet";
       if (this.config.source) return this.config.source;
       const ua = navigator.userAgent || "";
       if (window.fully || /Fully|SM-X20[05]|iPad|Tablet/i.test(ua) ||
@@ -390,6 +478,7 @@ aside{gap:8px}
     }
 
     callText(call) {
+      if (call.state === "tabletTest") return this.t("tabletTest");
       if (call.state === "ringing") return this.t("ring");
       if (call.state === "connecting") return this.t("connecting");
       if (call.state !== "active") return this.t("idle");
@@ -406,12 +495,13 @@ aside{gap:8px}
         const age = Date.now() - Date.parse(this.ring);
         if (age >= 0 && age < 30000 && this.run.answeredRing !== this.ring) call = { state: "ringing" };
       }
+      if (this.tabletTest) call = { state: "tabletTest" };
       const notice = this.el("#notice");
       notice.hidden = !call;
       if (call) {
         const icon = {
           idle: "phone-outline", ringing: "bell-ring", connecting: "phone-forward",
-          active: "phone-in-talk",
+          active: "phone-in-talk", tabletTest: "tablet",
         }[call.state];
         notice.setAttribute("data-state", call.state);
         this.el("#callIcon").setAttribute("icon", "mdi:" + icon);
@@ -462,7 +552,7 @@ aside{gap:8px}
       const gate = this.config?.gate;
       const cover = gate && this.h?.states[gate];
       const state = cover?.state;
-      this.allowed = state === "closed" && !!(cover.attributes.supported_features & 1) && !!this.h.connected;
+      this.allowed = !this.tabletTest && state === "closed" && !!(cover.attributes.supported_features & 1) && !!this.h.connected;
       this.el("#open").disabled = !this.allowed || !!this.gateBusy;
       if (!this.allowed && this.confirmUntil) this.resetGate("");
       if (!gate) return;
@@ -762,7 +852,7 @@ aside{gap:8px}
       const issue = run.problem || (run.talkback === false ? "noTalkback" : null) || browser || media;
       const hint = this.occupied && !this.mic ? "busy" : issue ||
         (run.input === "denied" ? "denied" : this.ready && this.rx?.live ? "ready" : "checking");
-      this.txt("support", this.t(hint));
+      this.txt("support", this.tabletSession && hint === "ready" ? "" : this.t(hint));
       show("Protect", run.problem || (run.camera ? "pairOk" : pending), run.problem ? "warn" : run.camera ? "ok" : "");
       if (run.talkback === true) show("Api", "available", "ok");
       else if (run.talkback === false) show("Api", "noTalkback", "warn");
@@ -810,7 +900,7 @@ aside{gap:8px}
       button("listen", this.video.muted ? "listen" : "mute", this.video.muted ? "volume-high" : "volume-off", !audio);
       this.el("#listen").classList.toggle("active", !this.video.muted);
       button("call", talking ? "end" : this.occupied ? "inUse" : "talk", talking ? "phone-hangup" : "phone",
-        !talking && (this.occupied || !audio || !this.rx?.live || !this.ready || testing));
+        !talking && (this.tabletTest || this.occupied || !audio || !this.rx?.live || !this.ready || testing));
       this.el("#call").classList.toggle("end", talking);
       const issue = this.diagnostics();
       this.answerPrompt(issue);
@@ -822,7 +912,7 @@ aside{gap:8px}
     }
 
     async startMic(test) {
-      if (this.mic || document.hidden || !this.capable || !this.run ||
+      if (this.mic || this.tabletTest || document.hidden || !this.capable || !this.run ||
           (!test && (this.occupied || !this.ready || !this.rx?.live || !this.hasAudio || !this.run?.camera))) return;
       const m = this.mic = { test, max: 0, encoded: 0, sent: 0, inflight: 0, frames: [], clock: 0 };
       const run = this.run;

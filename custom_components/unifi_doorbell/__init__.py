@@ -21,6 +21,7 @@ from homeassistant.helpers.event import TrackStates, async_track_state_change_fi
 from .calls import CallState
 from .const import DOMAIN, MAX_DURATION, VERSION
 from .notifications import DoorbellNotifications
+from .tablet import TEST_SECONDS, TabletPanel
 from .targets import (
     PROTECT, TargetUnavailable, resolve_entities, resolve_target, supports_talkback,
 )
@@ -90,10 +91,13 @@ class Intercom:
         self.data = entry.data
         self.card_url = card_url
         self.notifications = DoorbellNotifications(hass, entry)
+        self.tablet = TabletPanel(hass, entry)
 
         def changed():
             async_dispatcher_send(hass, CALL_CHANGED)
-            self.notifications.update(self.calls.snapshot())
+            call = self.calls.snapshot()
+            self.notifications.update(call)
+            self.tablet.update(call)
 
         self.calls = CallState(changed)
         self.entities = None
@@ -144,7 +148,7 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths([
         StaticPathConfig(f"/{DOMAIN}", str(FRONTEND), False)
     ])
-    for handler in (status, subscribe, start, send, stop):
+    for handler in (status, subscribe, start, send, stop, tablet_test, tablet_return):
         ws.async_register_command(hass, handler)
     return True
 
@@ -157,10 +161,11 @@ async def async_setup_entry(hass, entry):
     bridge = hass.data[DOMAIN] = Intercom(hass, entry, card_url)
 
     async def shutdown(_event):
+        bridge.tablet.stop()
         bridge.notifications.shutdown()
         bridge.close()
         bridge.calls.shutdown()
-        await bridge.notifications.async_clear_activities()
+        await asyncio.gather(bridge.notifications.async_clear_activities(), bridge.tablet.async_shutdown())
 
     entry.async_on_unload(_watch_rings(hass, bridge))
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, shutdown))
@@ -172,12 +177,13 @@ async def async_setup_entry(hass, entry):
 async def async_unload_entry(hass, entry):
     """Close the microphone route before removing the card from new pages."""
     bridge = hass.data[DOMAIN]
+    bridge.tablet.stop()
     bridge.notifications.shutdown()
     bridge.close()
     bridge.calls.shutdown()
     hass.data.pop(DOMAIN)
     frontend.remove_extra_js_url(hass, bridge.card_url)
-    await bridge.notifications.async_clear_activities()
+    await asyncio.gather(bridge.notifications.async_clear_activities(), bridge.tablet.async_shutdown())
     return True
 
 
@@ -199,6 +205,40 @@ def _ready(hass, conn, msg):
         conn.send_error(msg["id"], str(err), "Check the UniFi Protect integration.")
         return None
     return bridge, ids, target
+
+
+@ws.websocket_command({vol.Required("type"): f"{DOMAIN}/tablet_test"})
+@ws.async_response
+async def tablet_test(hass, conn, msg):
+    """Run a bounded display test on the configured tablet only."""
+    if not conn.user or not conn.user.is_active or not conn.user.is_admin:
+        conn.send_error(msg["id"], "unauthorized", "Administrator access required.")
+        return
+    if result := _ready(hass, conn, msg):
+        bridge = result[0]
+        if bridge.calls.snapshot()["state"] != "idle":
+            conn.send_error(msg["id"], "busy", "Doorbell in use.")
+            return
+        if await bridge.tablet.async_test():
+            conn.send_result(msg["id"], {"shown": True, "duration": TEST_SECONDS})
+        else:
+            conn.send_error(msg["id"], "tablet_unavailable", "Check Fully Kiosk settings.")
+
+
+@ws.websocket_command({
+    vol.Required("type"): f"{DOMAIN}/tablet_return",
+    vol.Required("session"): str,
+})
+@ws.async_response
+async def tablet_return(hass, conn, msg):
+    """Dismiss the current visit. Clients cannot supply a URL or device."""
+    bridge = hass.data.get(DOMAIN)
+    pair = resolve_entities(hass, bridge.data) if bridge else None
+    if not pair or not _permitted(conn, pair[0].entity_id, pair[1].entity_id):
+        conn.send_error(msg["id"], "unauthorized", "Doorbell access denied.")
+        return
+    returned = await bridge.tablet.async_return(msg["session"])
+    conn.send_result(msg["id"], {"returned": returned})
 
 
 @ws.websocket_command({vol.Required("type"): f"{DOMAIN}/status"})

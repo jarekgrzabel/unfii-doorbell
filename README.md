@@ -39,7 +39,7 @@ Open **Diagnostics** on each client. The card checks the actual WebRTC connectio
 1. Look for **WebRTC**, a frame rate and **audio**. Tap **Listen** to hear the visitor. A fallback picture or HLS stream alone cannot enable **Talk**.
 2. Tap **Test microphone** and speak for five seconds. This test stays on the device.
 3. Tap **Talk** and ask someone at the door to confirm they can hear you. **Talkback API** indicates whether the Protect client supports calls. **Audio to doorbell** shows whether HA sent packets. Only the visitor can confirm audibility.
-4. Tap **End call**. Every card should return to **No active call** without a name.
+4. Tap **End call**. Open cards should return to **No active call** without a name. A tablet opened automatically on a ring returns to its previous dashboard.
 
 | Symptom | Next step |
 | --- | --- |
@@ -78,6 +78,22 @@ With Live Activities enabled, each ring sends a standard alert with an optional 
 
 Delivery, updates and removal can be delayed or fail. Check the card for current call status.
 
+## Fully Kiosk tablet
+
+You can use **one Android tablet** with or without phone notifications. Enable the Protect ring event. Disable any other automation that opens the intercom on this tablet.
+
+1. Enable **Remote Admin** in Fully Kiosk Browser (requires Fully Plus) and add the official [Fully Kiosk Browser integration](https://www.home-assistant.io/integrations/fully_kiosk/) to HA. Sign in to HA in Fully and verify that the tablet user can open the doorbell dashboard, view the camera and control the speaker.
+2. Open **Settings → Devices & services → UniFi Doorbell → Configure**. Select **Fully Kiosk tablet** (`tablet_id`). Enter the same trusted **Home Assistant address on the tablet** (`tablet_origin`) that Fully uses, such as `https://ha.example.org:8123`. Include the port if needed. Omit credentials, paths and parameters.
+3. Set **Doorbell dashboard path** (`dashboard_path`) to the view with the card, such as `/lovelace/doorbell`. Phones and the tablet share this path. Save. Clear the tablet selection to disable automatic switching.
+
+### Test a ring
+
+1. Leave a different HA dashboard open in Fully and let the screen sleep. Ring the doorbell. The tablet should wake, dismiss the screensaver if necessary and bring Fully to the foreground. The card fills the browser window in the automatically opened view. The microphone stays off and the gate stays untouched.
+2. Answer on the tablet or a phone, then end the call. The tablet should return to the dashboard it displayed before the ring. You can also tap **Back** or let the ring go unanswered for 45 seconds.
+3. Try navigating elsewhere during a ring. Automatic return only applies while the tablet still shows the marked intercom view. If the previous path was unsupported, the fallback is the home page at the configured HA address. Fully retains its motion and sleep settings and decides when to turn off the screen.
+
+For a 25-second preview without a ring, an HA administrator can send the WebSocket command `unifi_doorbell/tablet_test`. The test wakes the tablet without sending phone alerts or starting the microphone. A real ring takes priority.
+
 ## Optional controls
 
 Replace the example IDs with your own. Omit settings you do not use.
@@ -89,21 +105,19 @@ back_path: /lovelace/overview
 ```
 
 - `gate` adds a two-step **Open gate** button for a closed cover that supports opening. **Open now** sends a real `cover.open_cover` command as the signed-in user. Confirmation expires after ten seconds. Choose **Cancel** to test without moving the gate.
-- `back_path` adds a **Back** button that ends audio and returns to a local HA path.
+- `back_path` sets the local HA destination for **Back** on manually opened cards. The automatic tablet view uses the previous dashboard.
 - `source` overrides the device type with `tablet`, `phone` or `browser` when HA has no usable account name. Omit this on shared views.
 - `ring` is a fallback for 0.1.x only. Current versions detect the enabled ring event automatically.
 
-Answering leaves the gate untouched. Phone notifications work independently of the tablet. Waking the tablet and opening the view automatically on a ring still require separate automations.
+## Upgrading to 0.5.0
 
-## Upgrading to 0.4.1
-
-- **From earlier versions** — Download the update in HACS, restart Core and fully reload the HA page on each device. Existing phone selections carry over from 0.4.0. Enable Live Activities for each iPhone under **Configure** after Core loads 0.4.1.
-- **If an older card persists** — Use `custom:unifi-doorbell-live`. Only if needed, set the dashboard JavaScript module URL to `/unifi_doorbell/unifi-doorbell-live.js?v=0.4.1`. Update any existing manual resource in place to avoid duplicates. Reload each client. Once the new backend loads the card automatically, remove the extra manual entry.
+- **From earlier versions** — Download 0.5.0 in HACS, restart Core once and reload the HA page on each device, including Fully. Existing phone settings carry over. To enable the tablet, open **Configure** and follow the steps above.
+- **If an older card persists** — Use `custom:unifi-doorbell-live`. Only if needed, set the dashboard JavaScript module URL to `/unifi_doorbell/unifi-doorbell-live.js?v=0.5.0`. Update any existing manual resource in place to avoid duplicates. Reload each client. Once the new backend loads the card automatically, remove the extra manual entry.
 - **Compatible card-only updates** — With backend 0.2.2 or newer, reload just UniFi Doorbell under **Settings → Devices & services**, then refresh the HA page. Wait for calls to finish first. Changes to Python code take effect at the next Core restart.
 
 ## Privacy and support
 
-The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.4.1 keeps no audio recordings or call history and leaves Protect recording settings unchanged. Your device may retain notifications. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
+The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.5.0 keeps no audio recordings or call history and leaves Protect recording settings unchanged. Your device may retain notifications. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
 
 Hanging up, hiding the card or disconnecting stops transmission. Calls last up to two minutes. HA closes a voice session after four seconds without audio frames.
 

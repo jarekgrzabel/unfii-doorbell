@@ -48,11 +48,13 @@
   "options": {
     "step": {
       "init": {
-        "title": "Powiadomienia z dzwonka",
-        "description": "Wybierz zaufane telefony z dostępem do panelu domofonu, kamery i głośnika. Stuknij powiadomienie lub aktywność na telefonie, aby otworzyć kartę. Dotknij „Rozmawiaj”, aby włączyć mikrofon.",
+        "title": "Powiadomienia z dzwonka i obsługa tabletu",
+        "description": "Wybierz telefony, tablet lub oba rodzaje urządzeń. Każde urządzenie potrzebuje dostępu do panelu domofonu, kamery i głośnika. Dotknij „Rozmawiaj” na karcie, aby włączyć mikrofon.",
         "data": {
           "notify_services": "Telefony",
           "live_services": "Live Activities (iPhone)",
+          "tablet_id": "Tablet z Fully Kiosk",
+          "tablet_origin": "Adres Home Assistanta na tablecie",
           "dashboard_path": "Ścieżka do widoku domofonu",
           "notify_image": "Pokaż zdjęcie z kamery w powiadomieniu",
           "notify_language": "Język powiadomień"
@@ -60,13 +62,17 @@
         "data_description": {
           "notify_services": "Odznacz wszystkie telefony, aby wyłączyć powiadomienia. Jeśli brakuje telefonu, otwórz na nim aplikację Home Assistant i zezwól na powiadomienia.",
           "live_services": "Wybierz tylko telefony zaznaczone powyżej. W iOS 17.2 lub nowszym włącz wydarzenia na żywo dla Home Assistanta. Aplikacja musi mieć połączenie z HA. Na ekranie blokady zobaczysz połączenie bez odliczania, a po odebraniu czas rozmowy. Powiadomienia na Apple Watch będą bez przycisków. Pozostałe telefony zachowają przyciski.",
-          "dashboard_path": "Wpisz ścieżkę do widoku z kartą, np. /lovelace/doorbell. Pomiń adres serwera i parametry zapytania.",
+          "tablet_id": "Najpierw skonfiguruj w HA integrację Fully Kiosk Browser. Gdy ktoś zadzwoni, tablet wybudzi się i pokaże domofon na pełnym ekranie. Po rozmowie lub gdy nikt nie odbierze, wróci do poprzedniego panelu. Aby wyłączyć tę funkcję, usuń zaznaczenie.",
+          "tablet_origin": "Wpisz adres HTTPS używany w Fully Kiosk, w razie potrzeby z portem, np. https://ha.example.org:8123. Ścieżkę widoku podaj osobno.",
+          "dashboard_path": "Wpisz ścieżkę do widoku z kartą dla telefonów i tabletu, np. /lovelace/doorbell. Pomiń adres serwera i parametry zapytania.",
           "notify_image": "Zdjęcie gościa może być widoczne na ekranie blokady i na sparowanym zegarku."
         }
       }
     },
     "error": {
       "phone_unavailable": "Jeden z wybranych telefonów jest już niedostępny. Sprawdź listę przed zapisaniem.",
+      "tablet_unavailable": "Wybierz urządzenie z działającej integracji Fully Kiosk Browser lub usuń zaznaczenie tabletu.",
+      "invalid_tablet_origin": "Wpisz adres HTTPS Home Assistanta bez danych logowania, ścieżki i parametrów, np. https://ha.example.org:8123.",
       "invalid_dashboard_path": "Wpisz lokalną ścieżkę widoku zaczynającą się od pojedynczego ukośnika, np. /lovelace/doorbell."
     }
   }

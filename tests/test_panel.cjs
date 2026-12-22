@@ -23,7 +23,10 @@ function setup(config = { gate }, previous) {
       toggle(name, on) { if (on) this.add(name); else this.remove(name); },
       contains(name) { return this.values.has(name); },
     },
-    querySelector: child => elem(selector + " " + child), setAttribute() {},
+    querySelector: child => elem(selector + " " + child),
+    attributes: {},
+    setAttribute(name, value) { this.attributes[name] = value; },
+    removeAttribute(name) { delete this.attributes[name]; },
     replaceChildren(...children) { this.children = children; },
     play: async () => {},
   };
@@ -46,7 +49,7 @@ function setup(config = { gate }, previous) {
   }
   const browser = new EventTarget();
   const context = {
-    URLSearchParams, location: { search: "" },
+    URLSearchParams, location: { search: "" }, CustomEvent: Event,
     addEventListener: browser.addEventListener.bind(browser),
     removeEventListener: browser.removeEventListener.bind(browser),
     dispatchEvent: browser.dispatchEvent.bind(browser),
@@ -189,6 +192,138 @@ test("SPA notification links only highlight a pending ring and never invoke a de
   card.buttons = () => assert.fail("route listener remained after disconnect");
   navigate("answer");
   navigate("preview", "popstate");
+});
+
+const session = "0123456789abcdef";
+const tabletLink = "?unifi_doorbell=tablet&ud_session=" + session;
+
+test("only a Fully session promotes the existing muted panel, and navigation restores it", () => {
+  const { card, context, elem, stream, services, requests, audio } = setup();
+  const main = elem("main");
+  let shown = 0;
+  main.showPopover = () => { shown++; };
+  stream();
+  card.setCall({ state: "ringing" });
+  card.connectedCallback();
+  const navigate = search => {
+    context.location.search = search;
+    context.dispatchEvent(new Event("location-changed"));
+  };
+  for (const search of ["?unifi_doorbell=tablet", tabletLink + "0", tabletLink.slice(0, -1), tabletLink.replace("abc", "ABC"),
+    tabletLink.replace("tablet", "answer"), "?ud_test=1"]) navigate(search);
+  assert.equal(shown, 0);
+  assert.equal(elem("#back").hidden, true);
+  card.listen(true);
+  card.askGate();
+  navigate(tabletLink);
+  navigate(tabletLink);
+  assert.equal(elem("#choice").hidden, true);
+  assert.equal(shown, 1);
+  assert.equal(main.attributes.popover, "manual");
+  assert.ok(main.classList.contains("tablet"));
+  assert.equal(elem("#back").hidden, false);
+  assert.equal(elem("#call").disabled, false);
+  assert.equal(elem("#callState").textContent, card.t("ring"));
+  assert.equal(card.video.muted, true);
+  assert.equal(audio.requests, 0);
+  assert.deepEqual(services, []);
+  assert.deepEqual(requests, []);
+  navigate("");
+  assert.equal(main.attributes.popover, undefined);
+  assert.equal(main.classList.contains("tablet"), false);
+  assert.equal(elem("#back").hidden, true);
+  navigate(tabletLink);
+  card.disconnectedCallback();
+  assert.equal(main.attributes.popover, undefined);
+  assert.equal(main.classList.contains("tablet"), false);
+});
+
+test("tablet preview on an older WebView is labelled and blocks calls and gate commands", async () => {
+  const { card, context, elem, stream, services, requests, audio } = setup();
+  elem("main").showPopover = () => { throw new Error("Unsupported"); };
+  context.location.search = tabletLink + "&ud_test=1";
+  stream();
+  card.connectedCallback();
+  card.setCall({ state: "idle" });
+  assert.ok(elem("main").classList.contains("tablet"));
+  assert.equal(elem("main").attributes.popover, undefined);
+  assert.equal(elem("#callState").textContent, "Tablet test");
+  card.hass = { ...card.h, language: "pl" };
+  assert.equal(elem("#callState").textContent, "Test tabletu");
+  assert.equal(elem("#call").disabled, true);
+  assert.equal(elem("#open").disabled, true);
+  card.askGate();
+  assert.equal(elem("#choice").hidden, true);
+  await card.startMic(false);
+  assert.equal(audio.requests, 0);
+  assert.deepEqual(services, []);
+  assert.deepEqual(requests, []);
+  context.location.search = tabletLink.replace(session, "ffbbccddeeff0000");
+  context.dispatchEvent(new Event("popstate"));
+  card.setCall({ state: "ringing" });
+  assert.equal(elem("#callState").textContent, card.t("ring"));
+  assert.equal(elem("#call").disabled, false);
+  assert.equal(elem("#open").disabled, false);
+  card.disconnectedCallback();
+});
+
+test("trusted Back asks Fully once before stopping audio and leaves the saved URL to HA", async () => {
+  const { card, context, elem, stream, requests, audio } = setup({ gate, back_path: "/dashboard/home" });
+  context.location.search = tabletLink;
+  const original = card.h.callWS;
+  card.h.callWS = async msg => {
+    if (msg.type !== "unifi_doorbell/tablet_return") return original(msg);
+    requests.push(msg);
+    return { returned: true };
+  };
+  stream();
+  card.connectedCallback();
+  const back = elem("#back");
+  await back.onclick({ isTrusted: false });
+  context.document.hidden = true;
+  await back.onclick({ isTrusted: true });
+  context.document.hidden = false;
+  assert.deepEqual(requests, []);
+  await card.startMic(false);
+  assert.equal(requests[0].source, "tablet");
+  const operation = back.onclick({ isTrusted: true });
+  assert.equal(elem("article").inert, true);
+  await back.onclick({ isTrusted: true });
+  await operation;
+  assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/start", "unifi_doorbell/tablet_return", "unifi_doorbell/stop"]);
+  assert.equal(requests[1].session, session);
+  assert.equal(audio.stops, 1);
+  assert.equal(elem("article").inert, false);
+  context.dispatchEvent(new Event("location-changed"));
+  assert.equal(elem("main").classList.contains("tablet"), false);
+  card.disconnectedCallback();
+});
+
+test("a failed tablet return only uses a local fallback while still on the same panel", async () => {
+  for (const mode of ["missing", "reject", "failed", "timeout", "navigated", "detached"]) {
+    const back_path = mode === "missing" ? undefined : "/dashboard/home";
+    const { card, context, elem, advance } = setup({ back_path });
+    const paths = [];
+    context.history = { pushState(a, b, path) { paths.push(path); context.location.search = ""; } };
+    context.location.search = tabletLink;
+    card.connectedCallback();
+    card.h.callWS = async () => {
+      if (mode === "reject") throw new Error("HA disconnected");
+      if (mode === "timeout") return new Promise(() => {});
+      return { returned: false };
+    };
+    const operation = elem("#back").onclick({ isTrusted: true });
+    if (mode === "timeout") advance(15000);
+    if (mode === "detached") card.disconnectedCallback();
+    if (mode === "navigated") {
+      context.location.search = "";
+      context.dispatchEvent(new Event("location-changed"));
+    }
+    await operation;
+    assert.deepEqual(paths, ["reject", "failed", "timeout"].includes(mode) ? [back_path] : []);
+    assert.equal(elem("main").classList.contains("tablet"), false);
+    if (mode !== "detached") card.disconnectedCallback();
+  }
 });
 
 test("a cached legacy element cannot block live status or duplicate the card picker entry", () => {

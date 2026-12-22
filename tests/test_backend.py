@@ -630,7 +630,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(url, "/unifi_doorbell")
         self.assertFalse(cache)
         self.assertTrue((Path(path) / "unifi-doorbell-live.js").is_file())
-        self.assertEqual(app.ws.async_register_command.call_count, 5)
+        self.assertEqual(app.ws.async_register_command.call_count, 7)
         old_url = self.bridge.card_url
         self.assertRegex(old_url, r"^/unifi_doorbell/unifi-doorbell-live\.js\?v=[0-9a-f]{16}$")
         app.frontend.add_extra_js_url.assert_called_with(self.hass, old_url)
