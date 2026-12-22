@@ -1,4 +1,4 @@
-"""Short-lived call metadata shared by the doorbell dashboards."""
+"""Live call state shared by the doorbell dashboards."""
 
 from asyncio import TimerHandle, get_running_loop
 from collections import deque
@@ -6,15 +6,13 @@ from collections.abc import Callable
 from time import time
 
 RING_TIMEOUT = 45
-HISTORY_LIMIT = 10
 
 
-class CallLog:
-    """Track one doorbell on the event loop, entirely in memory."""
+class CallState:
+    """Track only the current doorbell call on the event loop."""
 
     def __init__(self, on_change: Callable[[], None]) -> None:
         self._on_change = on_change
-        self._history: deque[dict] = deque(maxlen=HISTORY_LIMIT)
         self._seen: deque[str] = deque(maxlen=32)
         self._timer: TimerHandle | None = None
         self._ring_at: float | None = None
@@ -22,27 +20,24 @@ class CallLog:
         self._source: str | None = None
         self._name: str | None = None
 
-    def _record(self, state: str, ended_at: float | None = None) -> dict:
+    def snapshot(self) -> dict:
+        """Show the HA identity only while audio is active."""
+        active = self._answered_at is not None
+        if active:
+            state = "active"
+        elif self._source is not None:
+            state = "connecting"
+        elif self._ring_at is not None:
+            state = "ringing"
+        else:
+            state = "idle"
         return {
             "state": state,
-            "name": self._name,
-            "source": self._source,
+            "name": self._name if active else None,
+            "source": self._source if active else None,
             "ring_at": self._ring_at,
             "answered_at": self._answered_at,
-            "ended_at": ended_at,
         }
-
-    def snapshot(self) -> dict:
-        """Keep the most recent outcome visible until the next call."""
-        if self._source is not None:
-            current = self._record("connecting" if self._answered_at is None else "active")
-        elif self._ring_at is not None:
-            current = self._record("ringing")
-        elif self._history:
-            current = self._history[0].copy()
-        else:
-            current = self._record("idle")
-        return {**current, "history": [row.copy() for row in self._history]}
 
     def _cancel_timer(self) -> None:
         if self._timer is not None:
@@ -62,15 +57,14 @@ class CallLog:
         self._on_change()
 
     def _expire(self) -> None:
+        if self._timer is None:
+            return
         self._timer = None
-        # A connection in progress can still deliver its first audio frames.
-        # If setup fails, close() finalizes this expired ring as missed.
-        if self._source is None:
-            self._finish("missed")
-            self._on_change()
+        self._ring_at = None
+        self._on_change()
 
     def reserve(self, name: str | None, source: str) -> None:
-        """Mark setup in progress without recording an answer."""
+        """Mark setup in progress without announcing an answer."""
         if self._source is not None:
             return
         # The device type is just a display hint. Identity always comes from HA.
@@ -86,21 +80,17 @@ class CallLog:
         self._answered_at = time()
         self._on_change()
 
-    def _finish(self, state: str) -> None:
-        self._history.appendleft(self._record(state, time()))
-        self._ring_at = self._answered_at = None
-
     def close(self) -> None:
-        """End a call or restore the previous state after failed setup."""
+        """Forget the speaker immediately. Failed setup leaves a pending ring intact."""
         if self._source is None:
             return
-        if self._answered_at is not None:
-            self._finish("ended")
-        self._source = self._name = None
-        if self._ring_at is not None and self._timer is None:
-            self._finish("missed")
+        self._source = self._name = self._answered_at = None
+        if self._timer is None:
+            self._ring_at = None
         self._on_change()
 
     def shutdown(self) -> None:
-        """Stop pending work when the integration unloads."""
+        """Drop all state when the integration unloads."""
         self._cancel_timer()
+        self._source = self._name = self._answered_at = self._ring_at = None
+        self._seen.clear()

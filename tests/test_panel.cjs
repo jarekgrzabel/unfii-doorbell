@@ -40,7 +40,7 @@ function setup(config = { gate }) {
     HTMLElement: class {
       attachShadow() { return this.shadowRoot = { querySelector: elem, querySelectorAll: () => labels }; }
     },
-    document: { hidden: false, createElement: tag => ({ tag, append(...children) { this.children = children; } }) },
+    document: { hidden: false },
     Date: { now: () => now, parse: Date.parse },
     setTimeout: schedule, clearTimeout: cancel, setInterval: schedule, clearInterval: cancel,
     isSecureContext: true, btoa,
@@ -107,15 +107,35 @@ test("all controls are optional and config cannot substitute an arbitrary camera
   assert.equal(elem("#back").hidden, false);
 });
 
-test("language falls back to English, switches to Polish and ring banner expires", () => {
+test("the local ring fallback waits for a legacy status response, then expires", async () => {
   const { card, labels, elem, advance } = setup({ ring: "event.button" });
   const title = labels.find(node => node.dataset.label === "title");
   assert.equal(title.textContent, "Video doorbell");
   card.hass = { ...card.h, locale: { language: "pl-PL" }, states: { "event.button": { state: new Date(0).toISOString() } } };
   assert.equal(title.textContent, "Wideodomofon");
   assert.equal(elem("#call span").textContent, "Rozmawiaj");
+  assert.equal(elem("#notice").hidden, true);
+  card.isConnected = true;
+  card.launch();
+  await flush();
   assert.equal(elem("#notice").hidden, false);
   advance(30000);
+  assert.equal(elem("#notice").hidden, true);
+});
+
+test("legacy fallback clears the ring on local audio and does not restore it after hanging up", async () => {
+  const { card, stream, elem, requests } = setup({ ring: "event.button" });
+  stream();
+  card.run.legacyRing = true;
+  card.hass = { ...card.h, states: { "event.button": { state: new Date(0).toISOString() } } };
+  assert.equal(elem("#notice").hidden, false);
+  await card.startMic(false);
+  assert.equal(requests[0].source, undefined);
+  card.mic.node.onaudioprocess({ inputBuffer: { getChannelData: () => new Float32Array(2880) } });
+  await flush();
+  assert.equal(elem("#notice").hidden, true);
+  card.stopMic();
+  card.hass = { ...card.h, language: "pl" };
   assert.equal(elem("#notice").hidden, true);
 });
 
@@ -220,7 +240,7 @@ test("start reports only the display type, including Fully, tablets and phones",
     context.navigator.userAgent = ua;
     stream();
     card.setCall({ state: "idle" });
-    assert.equal(card.el("#callTime").textContent.toLowerCase(), expected);
+    assert.equal(card.el("#callState").textContent, "No active call");
     await card.startMic(false);
     assert.equal(requests[0].source, expected);
     assert.deepEqual(Object.keys(requests[0]).sort(), ["camera", "source", "type"]);
@@ -228,28 +248,27 @@ test("start reports only the display type, including Fully, tablets and phones",
   }
 });
 
-test("the HA account takes precedence over the tablet label, including idle and history", () => {
+test("only the current speaker is named, even on a tablet and with legacy snapshots", () => {
   const { card, elem, context } = setup({});
   context.fully = true;
   card.hass = { ...card.h, user: { name: "  Alex Example " } };
-  card.setCall({ state: "idle" });
-  assert.equal(elem("#callTime").textContent, "Alex · Tablet");
-  card.hass = { ...card.h, user: { name: "private@example.invalid" } };
-  assert.equal(elem("#callTime").textContent, "Tablet");
-  card.hass = { ...card.h, user: { name: "Tablet" } };
-  assert.equal(elem("#callTime").textContent, "Tablet");
-  const call = { state: "active", name: "Sam", source: "tablet" };
+  assert.doesNotMatch(source, /id="(callTime|history|recent)"/);
+  const call = { state: "active", name: "Sam Example", source: "tablet" };
   card.setCall(call);
-  assert.equal(elem("#callState").textContent, "On the call · Sam");
-  const ended = { ...call, state: "ended" };
-  card.setCall({ ...ended, history: [ended] });
-  assert.equal(elem("#callState").textContent, "Answered · Sam");
-  assert.equal(elem("#recent").children[0].children[0].textContent, "Answered · Sam");
-  card.setCall({ ...ended, name: "private@example.invalid" });
-  assert.equal(elem("#callState").textContent, "Answered on the tablet");
+  assert.equal(elem("#callState").textContent, "Talking now · Sam");
+  card.setCall({ ...call, name: "private@example.invalid" });
+  assert.equal(elem("#callState").textContent, "Call in progress on the tablet");
+  for (const state of ["idle", "ended", "missed", "ringing", "connecting"]) {
+    card.setCall({ ...call, state, history: [call] });
+    assert.deepEqual(Object.keys(card.call), ["state"]);
+    assert.doesNotMatch(elem("#callState").textContent, /Alex|Sam|Tablet/i);
+    if (!["ringing", "connecting"].includes(state)) {
+      assert.equal(elem("#callState").textContent, "No active call");
+    }
+  }
 });
 
-test("live status is shared, with history, localized labels and independent listening and gate controls", async () => {
+test("a short conversation returns to idle immediately, even with a fresh local ring and delayed event", async () => {
   const { card, elem, requests, services, audio, stream, advance } = setup({ gate, ring: "event.button" });
   let update, unsubscribed = 0;
   const original = card.h.callWS;
@@ -263,7 +282,7 @@ test("live status is shared, with history, localized labels and independent list
   card.isConnected = true;
   card.launch();
   await flush();
-  assert.equal(elem("#callState").textContent, "Someone rang the doorbell");
+  assert.equal(elem("#callState").textContent, "Ringing · No one has answered yet");
   assert.ok(update);
   const run = card.run;
   stream();
@@ -271,14 +290,15 @@ test("live status is shared, with history, localized labels and independent list
   advance(6000);
   card.hass = { ...card.h, language: "pl",
     states: { ...card.h.states, "event.button": { state: new Date(4000).toISOString() } } };
-  update({ state: "connecting", source: "phone" });
-  assert.equal(elem("#callState").textContent, "Ktoś się łączy…");
+  assert.equal(elem("#callState").textContent, "Ktoś dzwoni · Jeszcze nikt nie odebrał");
+  update({ state: "connecting", source: "phone", name: "Alex" });
+  assert.equal(elem("#callState").textContent, "Łączenie…");
   assert.equal(elem("#call").disabled, true);
   const session = { name: "Alex", source: "phone", ring_at: 4, answered_at: 5 };
   update({ state: "active", ...session, name: null });
   assert.equal(elem("#callState").textContent, "Rozmowa w toku · Telefon");
   update({ state: "active", ...session });
-  assert.equal(elem("#callState").textContent, "Rozmawia · Alex");
+  assert.equal(elem("#callState").textContent, "Teraz rozmawia · Alex");
   assert.equal(elem("#call").disabled, true);
   await card.startMic(false);
   assert.equal(audio.requests, 0);
@@ -288,22 +308,18 @@ test("live status is shared, with history, localized labels and independent list
   card.askGate();
   assert.equal(elem("#choice").hidden, false);
   assert.equal(services.length, 0);
-  const ended = { state: "ended", ...session, ended_at: 6 };
-  update({ ...ended, history: [ended, { state: "missed", ring_at: 1, ended_at: 2 }] });
-  assert.equal(elem("#callState").textContent, "Odebrano · Alex");
-  assert.equal(elem("#history").hidden, false);
-  assert.equal(elem("#recent").children[1].children[0].textContent, "Nieodebrane w HA");
-  assert.ok(elem("#callTime").textContent);
+  update({ state: "idle" });
+  assert.equal(elem("#callState").textContent, "Brak aktywnej rozmowy");
   assert.equal(elem("#call").disabled, false);
-  update({ ...ended, source: "tablet" });
-  assert.equal(elem("#callState").textContent, "Odebrano · Alex");
-  update({ ...ended, name: null, source: "tablet" });
-  assert.equal(elem("#callState").textContent, "Odebrano na tablecie");
+  card.hass = { ...card.h, states: { ...card.h.states, "event.button": { state: new Date(6000).toISOString() } } };
+  assert.equal(elem("#callState").textContent, "Brak aktywnej rozmowy");
+  update({ state: "ended", ...session, ended_at: 6 });
+  assert.equal(elem("#callState").textContent, "Brak aktywnej rozmowy");
   card.leave();
   update({ state: "active", ...session });
   assert.equal(unsubscribed, 1);
   assert.doesNotMatch(elem("#callState").textContent, /Alex/);
-  assert.equal(elem("#recent").children.length, 0);
+  assert.equal(elem("#notice").hidden, true);
   assert.equal(requests.some(r => r.type === "unifi_doorbell/start"), false);
 });
 
@@ -346,7 +362,7 @@ test("subscription fallback checks status only while visible, stale subscription
   await card.watchCalls(card.run);
   advance(3000);
   await flush();
-  assert.equal(elem("#callState").textContent, "Unanswered in HA");
+  assert.equal(elem("#callState").textContent, "No active call");
   card.leave();
   advance(3000);
   assert.equal(reads, 1);

@@ -50,12 +50,14 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
             http=SimpleNamespace(async_register_static_paths=AsyncMock()),
             bus=MagicMock(),
             verify_event_loop_thread=MagicMock(),
+            async_add_executor_job=asyncio.to_thread,
             states=SimpleNamespace(async_entity_ids=lambda domains: []),
         )
         entry = MagicMock(data={})
         self.assertTrue(await doorbell.async_setup(hass, {}))
         self.assertTrue(await doorbell.async_setup_entry(hass, entry))
-        self.assertEqual(urls, {doorbell.CARD_URL})
+        url = hass.data[doorbell.DOMAIN].card_url
+        self.assertEqual(urls, {url})
         handlers = hass.data[websocket_api.DOMAIN]
         self.assertEqual(set(handlers), {f"unifi_doorbell/{cmd}" for cmd in
                                         ("status", "subscribe", "start", "send", "stop")})
@@ -67,6 +69,6 @@ class RegistrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(await doorbell.async_unload_entry(hass, entry))
         self.assertFalse(urls)
         self.assertTrue(await doorbell.async_setup_entry(hass, entry))
-        self.assertEqual(urls, {doorbell.CARD_URL})
+        self.assertEqual(urls, {url})
         self.assertEqual(hass.http.async_register_static_paths.await_count, 1)
         self.assertTrue(await doorbell.async_unload_entry(hass, entry))

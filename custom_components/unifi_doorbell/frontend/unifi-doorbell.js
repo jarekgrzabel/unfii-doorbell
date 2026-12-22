@@ -62,15 +62,7 @@ ha-icon{--mdc-icon-size:24px;flex-shrink:0}
 #notice{display:flex;align-items:center;gap:10px;background:var(--ink);color:#c3d5e7;padding:9px 14px;border-radius:12px;margin-bottom:12px}
 #notice[data-state=active]{background:#194537;color:#a6f1d8}
 #notice[data-state=ringing],#notice[data-state=connecting]{background:#41311e;color:#ffda99}
-#notice[data-state=missed]{background:#46292d;color:#ffc2bb}
-#callState,#history li span{overflow-wrap:anywhere}
-#callTime,#history time{flex:none;font-size:.88em;font-variant-numeric:tabular-nums;margin-left:auto}
-#notice[data-state=idle] #callTime{max-width:52%;overflow-wrap:anywhere;text-align:right}
-#history{padding-block:0}
-#history summary{padding:13px 0;cursor:pointer}
-#history ul{margin:0;padding:0}
-#history li{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:10px 0;font-size:.92em}
-#history time{color:var(--shade)}
+#callState{overflow-wrap:anywhere}
 @media(max-width:720px){article{grid-template-columns:1fr}
 .feed{min-height:180px;max-height:43dvh}
 header{margin-bottom:10px}
@@ -94,7 +86,7 @@ aside{gap:8px}
   <button id="back" hidden><ha-icon icon="mdi:arrow-left"></ha-icon><span data-label="back"></span></button>
 </header>
 <div id="notice" role="status" aria-atomic="true" hidden>
-  <ha-icon id="callIcon"></ha-icon><strong id="callState"></strong><span id="callTime"></span>
+  <ha-icon id="callIcon"></ha-icon><strong id="callState"></strong>
 </div>
 <article>
   <section>
@@ -131,10 +123,6 @@ aside{gap:8px}
       <small id="support"></small>
       <button id="test" disabled><ha-icon></ha-icon><span></span></button>
     </div>
-    <details id="history" class="box" hidden>
-      <summary data-label="history"></summary>
-      <ul id="recent"></ul>
-    </details>
   </aside>
 </article>
 </main>`;
@@ -143,20 +131,14 @@ aside{gap:8px}
   const labels = {
     title: ["Video doorbell", "Wideodomofon"],
     back: ["Back", "Wróć"],
-    ring: ["Someone rang the doorbell", "Ktoś nacisnął dzwonek"],
+    ring: ["Ringing · No one has answered yet", "Ktoś dzwoni · Jeszcze nikt nie odebrał"],
     idle: ["No active call", "Brak aktywnej rozmowy"],
-    tablet: ["Tablet", "Tablet"],
     phone: ["Phone", "Telefon"],
     browser: ["Browser", "Przeglądarka"],
-    reserving: ["Someone is connecting…", "Ktoś się łączy…"],
-    activeCall: ["On the call", "Rozmawia"],
+    activeCall: ["Talking now", "Teraz rozmawia"],
     anonymousCall: ["Call in progress", "Rozmowa w toku"],
-    answered: ["Answered", "Odebrano"],
     tabletActive: ["Call in progress on the tablet", "Rozmowa na tablecie"],
-    tabletAnswered: ["Answered on the tablet", "Odebrano na tablecie"],
-    missed: ["Unanswered in HA", "Nieodebrane w HA"],
     inUse: ["In use", "Zajęte"],
-    history: ["Recent calls in HA", "Ostatnie połączenia w HA"],
     retry: ["Reconnect", "Ponów połączenie"],
     listen: ["Listen", "Odsłuch"],
     mute: ["Mute", "Wycisz odsłuch"],
@@ -212,7 +194,6 @@ aside{gap:8px}
     busy: ["Someone else is using the intercom.", "Ktoś już korzysta z domofonu."],
     changed: ["The camera changed. Refresh the dashboard before calling.", "Zmieniono kamerę. Odśwież panel przed rozmową."],
     testStopped: ["Test stopped.", "Test zatrzymany."],
-    ended: ["Call ended. ", "Rozmowa zakończona. "],
   };
 
   function shortName(name) {
@@ -262,7 +243,6 @@ aside{gap:8px}
         throw new Error("source must be tablet, phone or browser.");
       }
       this.config = { gate, ring, back_path, source };
-      if (this.call?.state === "idle") this.renderCalls();
       this.el("#gate").hidden = !gate;
       this.el("#back").hidden = !back_path;
       this.resetGate("");
@@ -274,7 +254,6 @@ aside{gap:8px}
     getCardSize() { return 9; }
 
     set hass(hass) {
-      const userChanged = this.h?.user?.name !== hass.user?.name;
       this.h = hass;
       const language = /^pl(?:-|$)/i.test(hass.locale?.language || hass.language) ? 1 : 0;
       if (language !== this.language) {
@@ -284,7 +263,7 @@ aside{gap:8px}
         }
         this.renderCalls();
         this.buttons();
-      } else if (userChanged && this.call?.state === "idle") this.renderCalls();
+      }
       this.updateGate();
       this.updateRing();
       if (hass.connected === false) { this.leave(); return; }
@@ -300,8 +279,6 @@ aside{gap:8px}
 
     disconnectedCallback() {
       document.removeEventListener("visibilitychange", this.visibility);
-      clearTimeout(this.ringTimer);
-      this.ring = null;
       this.leave();
     }
 
@@ -313,6 +290,8 @@ aside{gap:8px}
     }
 
     updateRing() {
+      // Only a successful pre-0.2 status response enables the local fallback.
+      if (!this.run?.legacyRing) return;
       const last = this.config?.ring && this.h?.states[this.config.ring]?.state;
       if (last === this.ring) return;
       this.ring = last;
@@ -339,68 +318,42 @@ aside{gap:8px}
 
     callText(call) {
       if (call.state === "ringing") return this.t("ring");
-      if (call.state === "connecting") return this.t("reserving");
-      if (call.state === "missed") return this.t("missed");
-      if (call.state === "idle") return this.t("idle");
-      const active = call.state === "active";
-      const name = shortName(call.name);
-      if (name) return this.t(active ? "activeCall" : "answered") + " · " + name;
-      if (call.source === "tablet") return this.t(active ? "tabletActive" : "tabletAnswered");
-      const label = this.t(active ? "anonymousCall" : "answered");
+      if (call.state === "connecting") return this.t("connecting");
+      if (call.state !== "active") return this.t("idle");
+      if (call.name) return this.t("activeCall") + " · " + call.name;
+      if (call.source === "tablet") return this.t("tabletActive");
+      const label = this.t("anonymousCall");
       return ["phone", "browser"].includes(call.source) ? label + " · " + this.t(call.source) : label;
     }
 
-    callTime(call) {
-      if (call.state === "idle") {
-        const name = shortName(this.h?.user?.name);
-        const device = this.t(this.callSource());
-        return name && name !== device ? name + " · " + device : device;
-      }
-      const stamp = call.answered_at ?? call.ring_at ?? call.ended_at;
-      if (stamp == null) return "";
-      const recent = call.state === "ended" || call.state === "missed";
-      return new Intl.DateTimeFormat(this.language ? "pl-PL" : "en-US", {
-        ...(recent && { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit",
-      }).format(stamp * 1000);
-    }
-
     renderCalls() {
-      // The configured event remains a fallback. A delayed ring must not
-      // replace an answer, even if the answer came just a few seconds ago.
       let call = this.call;
-      const ring = Date.parse(this.ring);
-      const age = Date.now() - ring;
-      const last = Math.max(call?.ring_at || 0, call?.answered_at || 0, call?.ended_at || 0);
-      if (!this.occupied && age >= 0 && age < 30000 && (!last || ring > last * 1000)) {
-        call = { state: "ringing", ring_at: ring / 1000 };
+      if (!call && this.run?.legacyRing) {
+        if (this.mic?.sent) this.run.answeredRing = this.ring;
+        const age = Date.now() - Date.parse(this.ring);
+        if (age >= 0 && age < 30000 && this.run.answeredRing !== this.ring) call = { state: "ringing" };
       }
       const notice = this.el("#notice");
       notice.hidden = !call;
       if (call) {
         const icon = {
           idle: "phone-outline", ringing: "bell-ring", connecting: "phone-forward",
-          active: "phone-in-talk", ended: "phone-incoming", missed: "phone-missed",
+          active: "phone-in-talk",
         }[call.state];
         notice.setAttribute("data-state", call.state);
         this.el("#callIcon").setAttribute("icon", "mdi:" + icon);
       }
       this.txt("callState", call ? this.callText(call) : "");
-      this.txt("callTime", call ? this.callTime(call) : "");
-      const recent = this.call?.history || [];
-      this.el("#history").hidden = !recent.length;
-      this.el("#recent").replaceChildren(...recent.map(item => {
-        const row = document.createElement("li");
-        const label = document.createElement("span");
-        const time = document.createElement("time");
-        label.textContent = this.callText(item);
-        time.textContent = this.callTime(item);
-        row.append(label, time);
-        return row;
-      }));
     }
 
     setCall(call) {
-      this.call = call;
+      // Drop old servers' history, names and completed call states immediately.
+      const state = ["ringing", "connecting", "active"].includes(call?.state) ? call.state : "idle";
+      this.call = call ? { state } : null;
+      if (state === "active") {
+        this.call.name = shortName(call.name);
+        this.call.source = call.source;
+      }
       // Another screen may have answered during the local permission prompt.
       // Once /start was sent, rely on its ownership check (we may be the owner).
       if (this.occupied && this.mic && !this.mic.test && !this.mic.requested) {
@@ -496,6 +449,8 @@ aside{gap:8px}
     leave() {
       const run = this.run;
       this.run = null;
+      clearTimeout(this.ringTimer);
+      this.ring = null;
       clearTimeout(run?.callTimer);
       if (run?.unsubscribe) Promise.resolve(run.unsubscribe()).catch(() => {});
       this.stopMic();
@@ -524,6 +479,9 @@ aside{gap:8px}
       if (status.call) {
         this.setCall(status.call);
         this.watchCalls(run);
+      } else if (!("call" in status)) {
+        run.legacyRing = true;
+        this.updateRing();
       }
       this.receive(run);
       let supported = false;
@@ -739,7 +697,9 @@ aside{gap:8px}
         if (!test) {
           // The server compares this camera to its own configuration before starting.
           m.requested = true;
-          const res = await this.rpc("start", { camera: this.run.camera, source: this.callSource() });
+          const request = { camera: this.run.camera };
+          if (!this.run.legacyRing) request.source = this.callSource();
+          const res = await this.rpc("start", request);
           if (!res.session) throw new Error("no_session");
           if (!current()) { this.rpc("stop", { session: res.session }).catch(() => {}); return; }
           m.session = res.session;
@@ -760,6 +720,7 @@ aside{gap:8px}
               if (!current()) return;
               m.inflight--;
               m.sent += r.sent;
+              if (this.run?.legacyRing && m.sent === 3) this.renderCalls();
               if (m.sent === 3 || m.sent % 24 === 0) this.info(this.t("frames") + m.sent);
             }).catch(() => error("sendFailed"));
           },
@@ -871,7 +832,7 @@ aside{gap:8px}
       this.txt("micstate", this.t("off"));
       this.el("#mic").setAttribute("icon", "mdi:microphone-off");
       this.el("#level").style.width = "0%";
-      this.info(message || (m.test ? this.t("testStopped") : this.t("ended") + this.t("frames") + m.sent), error);
+      this.info(message || this.t(m.test ? "testStopped" : "intro"), error);
       this.buttons();
     }
   }

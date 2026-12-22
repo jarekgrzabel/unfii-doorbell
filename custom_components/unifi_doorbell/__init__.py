@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 import secrets
 from time import time
@@ -17,16 +18,23 @@ from homeassistant.helpers import config_validation as cv, entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
 from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 
-from .calls import CallLog
+from .calls import CallState
 from .const import DOMAIN, VERSION
 from .targets import PROTECT, resolve_entities
 from .transport import Sender
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
-CARD_URL = f"/{DOMAIN}/unifi-doorbell.js?v={VERSION}"
+FRONTEND = Path(__file__).parent / "frontend"
+CARD_FILE = "unifi-doorbell.js"
 MAX_DURATION = 120
 IDLE_TIMEOUT = 4
 CALL_CHANGED = f"{DOMAIN}_call_changed"
+
+
+def _card_url():
+    """Recheck the bundled JS on an entry reload, independently of Python."""
+    digest = sha256((FRONTEND / CARD_FILE).read_bytes()).hexdigest()[:16]
+    return f"/{DOMAIN}/{CARD_FILE}?v={digest}"
 
 
 def _display_name(user):
@@ -97,9 +105,10 @@ def _target(hass, camera, speaker):
 class Intercom:
     """One pending or active call. Everything runs on the HA event loop."""
 
-    def __init__(self, hass, data):
+    def __init__(self, hass, data, card_url):
         self.data = data
-        self.calls = CallLog(lambda: async_dispatcher_send(hass, CALL_CHANGED))
+        self.card_url = card_url
+        self.calls = CallState(lambda: async_dispatcher_send(hass, CALL_CHANGED))
         self.entities = None
         self.owner = None
         self.token = None
@@ -146,7 +155,7 @@ class Intercom:
 async def async_setup(hass, config):
     """Serve only the bundled frontend directory, once per HA startup."""
     await hass.http.async_register_static_paths([
-        StaticPathConfig(f"/{DOMAIN}", str(Path(__file__).parent / "frontend"), False)
+        StaticPathConfig(f"/{DOMAIN}", str(FRONTEND), False)
     ])
     for handler in (status, subscribe, start, send, stop):
         ws.async_register_command(hass, handler)
@@ -155,9 +164,10 @@ async def async_setup(hass, config):
 
 async def async_setup_entry(hass, entry):
     """Bind the singleton session manager to the configured registry entries."""
+    card_url = await hass.async_add_executor_job(_card_url)
     if DOMAIN in hass.data:
         return False
-    bridge = hass.data[DOMAIN] = Intercom(hass, entry.data)
+    bridge = hass.data[DOMAIN] = Intercom(hass, entry.data, card_url)
 
     @callback
     def shutdown(_event):
@@ -166,7 +176,7 @@ async def async_setup_entry(hass, entry):
 
     entry.async_on_unload(_watch_rings(hass, bridge))
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, shutdown))
-    frontend.add_extra_js_url(hass, CARD_URL)
+    frontend.add_extra_js_url(hass, bridge.card_url)
     async_dispatcher_send(hass, CALL_CHANGED)
     return True
 
@@ -177,7 +187,7 @@ async def async_unload_entry(hass, entry):
     bridge.close()
     bridge.calls.shutdown()
     hass.data.pop(DOMAIN)
-    frontend.remove_extra_js_url(hass, CARD_URL)
+    frontend.remove_extra_js_url(hass, bridge.card_url)
     return True
 
 

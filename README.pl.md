@@ -2,18 +2,22 @@
 
 [Dodaj do HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Skonfiguruj w Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell) · [English](README.md)
 
-Karta do rozmowy z gościem przy **G4 Doorbell Pro PoE**. W jednym widoku widzisz obraz z kamery, sprawdzasz, kto odebrał, rozmawiasz z gościem i opcjonalnie otwierasz bramę. Możesz używać karty w Fully Kiosk Browser bez przełączania aplikacji.
+Karta do rozmowy z gościem przy **G4 Doorbell Pro PoE**. W jednym widoku widzisz obraz z kamery, sprawdzasz, kto rozmawia, rozmawiasz z gościem i opcjonalnie otwierasz bramę. Możesz używać karty w Fully Kiosk Browser bez przełączania aplikacji.
 
-**Aktualizacja do 0.2.1** — Pobierz aktualizację w HACS, uruchom ponownie Home Assistant Core i odśwież widok na każdym telefonie i tablecie. Zachowaj obecną konfigurację integracji i karty.
+**Aktualizacja z 0.2.0 lub 0.2.1** — Pobierz 0.2.2 w HACS i odśwież całą stronę HA na każdym urządzeniu. Nowa karta działa również z poprzednim modułem i od razu ukrywa historię. Do najbliższego restartu Core poprzedni moduł nadal trzyma w pamięci 10 ostatnich połączeń, a HACS może sygnalizować oczekujący restart. Po restarcie HA wczyta nowy kod Pythona bez historii. Przy aktualizacji z 0.1.x restart jest potrzebny do uruchomienia wspólnego statusu.
 
-## Kto odebrał?
+**Późniejsze zmiany samej karty** — Gdy Core działa już z modułem 0.2.2, po pobraniu zgodnej aktualizacji interfejsu możesz przeładować samą integrację UniFi Doorbell w **Ustawienia → Urządzenia i usługi**, a następnie odświeżyć strony HA. Integracja przy przeładowaniu sprawdza zawartość pliku karty. Zrób to poza rozmową, ponieważ przeładowanie ją zakończy. Zmiany kodu Pythona wymagają restartu Core.
 
-Otwórz tę samą kartę na każdym urządzeniu. Home Assistant przesyła status rozmowy na żywo przez uwierzytelnione połączenie WebSocket do użytkowników z dostępem do dzwonka. W sekcji **Ostatnie połączenia w HA** znajdziesz dziesięć ostatnich zakończonych lub nieodebranych połączeń. HA przechowuje historię w pamięci do przeładowania integracji lub restartu HA.
+## Stan rozmowy na żywo
 
-- **Konto HA** — Na telefonach, tabletach i w przeglądarkach integracja pokazuje imię zalogowanego użytkownika HA. Przed rozmową możesz sprawdzić je obok typu urządzenia, o ile HA udostępnia imię. Każdy domownik powinien mieć osobne konto. Urządzenia korzystające z tego samego konta pokażą to samo imię.
-- **Wspólny tablet** — Jeśli chcesz widzieć podpis **Tablet**, utwórz w HA osobnego użytkownika o tej nazwie, nadaj mu dostęp do podglądu kamery i sterowania głośnikiem, a następnie zaloguj się na to konto na tablecie. Integracja nie tworzy kont. Jeśli używasz na tablecie osobistego konta, przy każdym odebraniu na tym urządzeniu pojawi się Twoje imię.
-- **Odebrano** — HA uznaje rozmowę za odebraną po wysłaniu pierwszych pakietów dźwięku do dzwonka. Podgląd, odsłuch i test mikrofonu pozostawiają innym możliwość odebrania. Tylko jedna osoba może mówić naraz.
-- **Nieodebrane w HA** — Włącz encję zdarzenia naciśnięcia dzwonka w UniFi Protect dla tego samego urządzenia. Integracja automatycznie wykryje dzwonienie. Po 45 sekundach bez odpowiedzi przez kartę oznaczy połączenie jako nieodebrane w HA. Odbieranie w aplikacji Protect pozostaje niewidoczne dla integracji.
+Otwórz tę samą kartę na każdym urządzeniu. HA udostępnia bieżący stan rozmowy użytkownikom z dostępem do dzwonka. Integracja nie przechowuje historii połączeń. Rozmowy odebrane w aplikacji Protect są dla niej niewidoczne.
+
+- **Brak aktywnej rozmowy** — Karta nie pokazuje imienia. Po zakończeniu rozmowy wszystkie karty natychmiast wracają do tego stanu. Tak samo wygląda karta otwarta później.
+- **Dzwonienie** — Włącz encję zdarzenia naciśnięcia dzwonka w UniFi Protect dla tego samego urządzenia. Karta pokazuje informację o dzwonieniu przez maksymalnie 45 sekund. Jeśli nikt nie odbierze, komunikat znika.
+- **Łączenie** — Tylko jedna osoba może rozpocząć rozmowę w danym momencie. Podczas nawiązywania połączenia jej imię pozostaje ukryte.
+- **Teraz rozmawia** — Gdy HA wyśle do dzwonka pierwsze pakiety dźwięku, na karcie pojawi się imię z konta HA użytego do odebrania rozmowy. Działa to tak samo na telefonie, tablecie i w przeglądarce. Podgląd, odsłuch i test mikrofonu nie oznaczają odebrania.
+
+Każdy domownik powinien mieć osobne konto HA. Dla wspólnego tabletu możesz utworzyć użytkownika o nazwie **Tablet**, nadać mu dostęp do podglądu kamery i sterowania głośnikiem, a następnie zalogować się na to konto na tablecie. Jeśli używasz tam osobistego konta, podczas każdej rozmowy z tabletu pojawi się Twoje imię.
 
 ## Przygotowanie
 
@@ -42,12 +46,11 @@ Wszystkie opcje są niezależne. Podstaw własne identyfikatory encji i adres wi
 ```yaml
 type: custom:unifi-doorbell
 gate: cover.example_gate
-ring: event.example_doorbell
 back_path: /lovelace/overview
 ```
 
 - `gate` udostępnia przycisk dla zamkniętej bramy typu `cover`, która obsługuje otwieranie. Dopiero **Otwórz teraz** wysyła fizyczne polecenie w imieniu użytkownika HA. Potwierdzenie wygasa po 10 sekundach.
-- `ring` pozwala dodatkowo wyświetlić informację o naciśnięciu dzwonka przez maksymalnie 30 sekund. Wspólny status rozmowy ma pierwszeństwo. Wybierz encję zdarzenia przeznaczoną wyłącznie do dzwonienia.
+- `ring` działa tylko ze starszą wersją integracji bez statusu na żywo (0.1.x). W wersji 0.2.2 możesz pominąć wpis `ring: event.example_doorbell`.
 - `back_path` dodaje przycisk **Wróć**. Kończy rozmowę i wraca do wskazanego widoku HA.
 - `source` pozwala ręcznie ustawić typ urządzenia na `tablet`, `phone` lub `browser`. Karta użyje typu urządzenia jako podpisu odbierającego tylko wtedy, gdy imię z konta HA jest niedostępne. We wspólnym widoku pomiń tę opcję.
 
@@ -58,7 +61,7 @@ Odebranie rozmowy nie otwiera bramy. Integracja nie wysyła powiadomień na tele
 1. Sprawdź liczbę klatek i napis **audio**. Włącz **Odsłuch**.
 2. Wybierz **Test mikrofonu** i mów przez pięć sekund. Ten test pozostaje na urządzeniu.
 3. Poproś kogoś o naciśnięcie dzwonka. Na jednym telefonie wybierz **Rozmawiaj** i zamień kilka słów z gościem. Na drugim telefonie i tablecie sprawdź, czy widać imię osoby, która odebrała. Licznik potwierdza wysłanie ramek przez HA. Słyszalność potwierdzi rozmówca.
-4. Żeby sprawdzić sterowanie bez poruszania bramą, wybierz **Otwórz bramę → Anuluj**. Dotknij **Zakończ** i sprawdź historię na innym urządzeniu. Powtórz próbę, odbierając na tablecie. Sprawdź, czy oba telefony pokazują imię z konta zalogowanego na tablecie.
+4. Żeby sprawdzić sterowanie bez poruszania bramą, wybierz **Otwórz bramę → Anuluj**. Dotknij **Zakończ**. Sprawdź, czy na wszystkich urządzeniach widać **Brak aktywnej rozmowy** bez imienia, również po odświeżeniu widoku. Powtórz próbę na tablecie i podczas rozmowy sprawdź imię na obu telefonach.
 
 ## Prywatność i rozwiązywanie problemów
 

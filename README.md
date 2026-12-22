@@ -4,18 +4,22 @@
 
 [Polska instrukcja](README.pl.md) · [Add to HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Set up in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell)
 
-Answer a **UniFi Protect G4 Doorbell Pro PoE** from a Home Assistant dashboard. See the visitor, check who answered, talk both ways and optionally open a gate without leaving the call. The integration includes a dashboard card in English and Polish. The microphone stays off until you tap **Talk** or **Test microphone**.
+Answer a **UniFi Protect G4 Doorbell Pro PoE** from a Home Assistant dashboard. See the visitor, see who is speaking, talk both ways and optionally open a gate without leaving the call. The integration includes a dashboard card in English and Polish. The microphone stays off until you tap **Talk** or **Test microphone**.
 
-**Upgrading to 0.2.1** — Download the update in HACS, restart Home Assistant Core and reload the dashboard on each phone and tablet. Keep your existing integration and card settings.
+**Upgrading from 0.2.0 or 0.2.1** — Download 0.2.2 in HACS and fully reload the HA page on each device. The new card also works with the previous backend and hides history immediately. Until your next Core restart the old backend will still keep the last ten calls in memory and HACS may report a pending restart. Restarting Core loads the new Python code without history. Upgrades from 0.1.x require a restart to enable shared status.
 
-## Who answered?
+**Future card-only updates** — Once Core is running the 0.2.2 backend, you can download a compatible UI update, reload just UniFi Doorbell in **Settings → Devices & services** and refresh the HA pages. The integration checks the card file contents on reload. Wait for any call to end first, as reloading stops it. Python updates still require a Core restart.
 
-Open the same card on each device. Home Assistant pushes live call updates over its authenticated WebSocket to users with doorbell access. Open **Recent calls in HA** to see the last ten completed or missed calls. HA keeps this history in memory until you reload the integration or restart HA.
+## Live call status
 
-- **Who answers** — On phones, tablets and browsers, HA uses the first name from the signed-in account. When idle, the card shows that name next to the device type when available. Use a separate HA account for each person. Devices sharing an account show the same name.
-- **Shared tablet** — For a neutral label, create a dedicated HA user named **Tablet**, give it camera read and speaker control permissions and sign in with that account on the tablet. The integration does not create accounts. If you use your personal account, everyone sees your name whenever someone answers on that tablet.
-- **Answered** — A call counts as answered once HA sends the first audio packets to the doorbell. Watching video, listening or testing the microphone leaves the call available to others. Only one person can talk at a time.
-- **Unanswered in HA** — Enable the UniFi Protect ring event entity on the same doorbell for automatic ring detection. After 45 seconds without an answer through this integration, the call is marked as missed in HA. Calls answered in the Protect app are invisible to this integration.
+Open the same card on each device. HA shares the current status with users who have doorbell access. The integration keeps no call history. Calls answered in the Protect app are invisible to it.
+
+- **No active call** — No name is shown. Hanging up immediately returns all cards to this state, including cards opened later.
+- **Ringing** — Enable the UniFi Protect ring event entity on the same doorbell. The card shows a ring for up to 45 seconds. If nobody answers, it returns to idle.
+- **Connecting** — One person can start a call at a time. Their name stays hidden while the connection opens.
+- **On the call** — Once HA sends the first audio packets to the doorbell, the card shows the first name from the HA account signed in on the answering phone, tablet or browser. Watching video, listening or testing the microphone does not count as answering.
+
+Use separate HA accounts for each person. For a shared tablet, you can create a dedicated HA user named **Tablet**, give it camera read and speaker control permissions and sign in with that account. If you use your personal account, everyone sees your name while someone talks from the tablet.
 
 ## Before installing
 
@@ -44,14 +48,13 @@ Replace the example IDs with your own. Omit any option you do not use.
 ```yaml
 type: custom:unifi-doorbell
 gate: cover.example_gate
-ring: event.example_doorbell
 back_path: /lovelace/overview
 ```
 
 | Setting | Effect |
 | --- | --- |
 | `gate` | Adds a two-step **Open gate** button for a closed cover that supports opening. **Open now** sends a real `cover.open_cover` command as the signed-in user. Confirmation expires after ten seconds. |
-| `ring` | Provides a fallback banner for up to 30 seconds after the selected doorbell event. Shared call status takes priority. Choose a ring-only event entity. |
+| `ring` | Legacy fallback only. A setting such as `ring: event.example_doorbell` applies only to older integrations without live status (0.1.x). Omit it on 0.2.2. |
 | `back_path` | Adds a **Back** button that ends audio and returns to a local HA path. |
 | `source` | Overrides the detected device type with `tablet`, `phone` or `browser`. This type identifies the answering device only when HA has no usable account name. Omit it on a shared view. |
 
@@ -62,7 +65,7 @@ Answering a call leaves the gate untouched. The integration sends no push notifi
 1. Check that the live indicator shows a frame rate and **audio**. Tap **Listen** to hear the visitor.
 2. Tap **Test microphone** and speak. This five-second test stays on your device.
 3. Have someone ring the bell. Tap **Talk** on one phone and check speech with the visitor. The other phone and tablet should show who answered. A rising frame count means HA sent packets. Only the person at the door can confirm audibility.
-4. To check the gate UI without moving it, choose **Open gate → Cancel**. Tap **End call** and check the history on another device. Repeat from the tablet and verify that both phones show the name of the account signed in on the tablet.
+4. To check the gate UI without moving it, choose **Open gate → Cancel**. Tap **End call**. Verify that every card shows **No active call** without a name, even after reloading. Repeat from the tablet and check the name on both phones during the call.
 
 ## Privacy and troubleshooting
 

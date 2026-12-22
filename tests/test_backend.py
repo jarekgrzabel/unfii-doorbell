@@ -79,7 +79,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
             config_entries=NS(async_get_entry=lambda _: entry),
             registry=NS(async_get=registry.get),
             data={}, bus=MagicMock(), states=NS(get=lambda _: NS(state="idle")), viewers=[],
-            listen=self.listen, watch=self.watch,
+            listen=self.listen, watch=self.watch, async_add_executor_job=asyncio.to_thread,
         )
         await app.async_setup_entry(self.hass, self.entry)
         self.bridge = self.hass.data[app.DOMAIN]
@@ -133,8 +133,10 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         for client in clients:
             snapshots = [c.args[1] for c in client.send_event.call_args_list]
             self.assertEqual([s["state"] for s in snapshots],
-                             ["idle", "ringing", "connecting", "active", "ended"])
-            self.assertEqual(snapshots[-1]["history"][0]["name"], "Alex")
+                             ["idle", "ringing", "connecting", "active", "idle"])
+            self.assertEqual(snapshots[-1], snapshots[0])
+            self.assertEqual([s.get("name") for s in snapshots], [None, None, None, "Alex", None])
+            self.assertTrue(all("history" not in s for s in snapshots))
             self.assertEqual(snapshots[-2]["source"], "phone")
             self.assertNotIn(token, repr(snapshots))
             self.assertNotIn("Example", repr(snapshots))
@@ -144,8 +146,12 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         await self.begin(source="tablet")
         self.assertEqual(phone.send_event.call_count, 5)
         self.assertEqual(tablet.send_event.call_count, 5)
+        self.assertIsNone(self.conn.send_event.call_args.args[1].get("name"))
+        app.send(self.hass, self.conn, {"id": 6, "session": self.bridge.token, "frames": [SILENCE]})
         self.assertEqual(self.conn.send_event.call_args.args[1]["name"], "Alex")
         self.assertEqual(self.conn.send_event.call_args.args[1]["source"], "tablet")
+        self.assertEqual(phone.send_event.call_count, 5)
+        self.assertEqual(tablet.send_event.call_count, 5)
 
     async def test_identity_follows_the_signed_in_account_on_any_device(self):
         for account, device in [("Alex Example", "phone"), ("Ada Example", "phone"),
@@ -157,8 +163,11 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(state["name"], account.split()[0])
             self.assertEqual(state["source"], device)
             app.stop(self.hass, self.conn, {"id": 3, "session": token})
-        history = self.bridge.calls.snapshot()["history"]
-        self.assertEqual([row["name"] for row in history], ["Hall", "Alex", "Ada", "Alex"])
+            after = self.bridge.calls.snapshot()
+            self.assertEqual(after["state"], "idle")
+            self.assertNotIn("history", after)
+            self.assertIsNone(after.get("name"))
+            self.assertIsNone(after.get("answered_at"))
 
     async def test_only_new_rings_from_same_protect_doorbell(self):
         for key, value in (("device_id", "other"), ("config_entry_id", "other"),
@@ -178,7 +187,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.caller.side_effect = RuntimeError
         self.assertIsNone(await self.begin())
         self.assertEqual(self.bridge.calls.snapshot()["state"], "ringing")
-        self.assertFalse(self.bridge.calls.snapshot()["history"])
+        self.assertNotIn("history", self.bridge.calls.snapshot())
 
     async def test_no_privileged_data_or_stale_connection(self):
         denied = connection()
@@ -188,16 +197,17 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(denied.subscriptions)
         self.conn.user.name = "example@example.org"
         token = await self.begin()
-        self.assertIsNone(self.bridge.calls.snapshot()["name"])
         app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
+        self.assertIsNone(self.bridge.calls.snapshot()["name"])
         self.conn.subscriptions.popitem()[1]()
         observer = connection()
         app.subscribe(self.hass, observer, {"id": 1})
-        self.assertEqual(observer.send_event.call_args.args[1]["state"], "ended")
+        self.assertEqual(observer.send_event.call_args.args[1]["state"], "idle")
+        self.assertIsNone(observer.send_event.call_args.args[1].get("name"))
         await app.async_unload_entry(self.hass, self.entry)
         await app.async_setup_entry(self.hass, self.entry)
         self.assertEqual(observer.send_event.call_args.args[1]["state"], "idle")
-        self.assertFalse(observer.send_event.call_args.args[1]["history"])
+        self.assertNotIn("history", observer.send_event.call_args.args[1])
         denied.send_event.assert_not_called()
 
     async def test_wrong_device_or_permissions(self):
@@ -343,7 +353,16 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(cache)
         self.assertTrue((Path(path) / "unifi-doorbell.js").is_file())
         self.assertEqual(app.ws.async_register_command.call_count, 5)
-        app.frontend.add_extra_js_url.assert_called_with(self.hass, app.CARD_URL)
-        await app.async_unload_entry(self.hass, self.entry)
-        app.frontend.remove_extra_js_url.assert_called_with(self.hass, app.CARD_URL)
+        old_url = self.bridge.card_url
+        self.assertRegex(old_url, r"^/unifi_doorbell/unifi-doorbell\.js\?v=[0-9a-f]{16}$")
+        app.frontend.add_extra_js_url.assert_called_with(self.hass, old_url)
+        with patch.object(Path, "read_bytes", return_value=b"changed card"):
+            await app.async_unload_entry(self.hass, self.entry)
+            app.frontend.remove_extra_js_url.assert_called_with(self.hass, old_url)
+            await app.async_setup_entry(self.hass, self.entry)
+            new_url = self.hass.data[app.DOMAIN].card_url
+            self.assertNotEqual(old_url, new_url)
+            app.frontend.add_extra_js_url.assert_called_with(self.hass, new_url)
+            await app.async_unload_entry(self.hass, self.entry)
+            app.frontend.remove_extra_js_url.assert_called_with(self.hass, new_url)
         self.assertNotIn(app.DOMAIN, self.hass.data)
