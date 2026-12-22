@@ -49,15 +49,17 @@
     "step": {
       "init": {
         "title": "Powiadomienia z dzwonka",
-        "description": "Wybierz zaufane telefony z dostępem do panelu domofonu, kamery i głośnika. Przycisk „Odbierz” otwiera kartę na telefonie. Dotknij „Rozmawiaj”, aby włączyć mikrofon.",
+        "description": "Wybierz zaufane telefony z dostępem do panelu domofonu, kamery i głośnika. Stuknij powiadomienie lub aktywność na telefonie, aby otworzyć kartę. Dotknij „Rozmawiaj”, aby włączyć mikrofon.",
         "data": {
           "notify_services": "Telefony",
+          "live_services": "Live Activities (iPhone)",
           "dashboard_path": "Ścieżka do widoku domofonu",
           "notify_image": "Pokaż zdjęcie z kamery w powiadomieniu",
           "notify_language": "Język powiadomień"
         },
         "data_description": {
           "notify_services": "Odznacz wszystkie telefony, aby wyłączyć powiadomienia. Jeśli brakuje telefonu, otwórz na nim aplikację Home Assistant i zezwól na powiadomienia.",
+          "live_services": "Wybierz tylko telefony zaznaczone powyżej. W iOS 17.2 lub nowszym włącz wydarzenia na żywo dla Home Assistanta. Aplikacja musi mieć połączenie z HA. Na ekranie blokady zobaczysz połączenie bez odliczania, a po odebraniu czas rozmowy. Powiadomienia na Apple Watch będą bez przycisków. Pozostałe telefony zachowają przyciski.",
           "dashboard_path": "Wpisz ścieżkę do widoku z kartą, np. /lovelace/doorbell. Pomiń adres serwera i parametry zapytania.",
           "notify_image": "Zdjęcie gościa może być widoczne na ekranie blokady i na sparowanym zegarku."
         }

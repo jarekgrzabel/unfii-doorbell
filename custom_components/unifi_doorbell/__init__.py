@@ -156,11 +156,11 @@ async def async_setup_entry(hass, entry):
         return False
     bridge = hass.data[DOMAIN] = Intercom(hass, entry, card_url)
 
-    @callback
-    def shutdown(_event):
+    async def shutdown(_event):
         bridge.notifications.shutdown()
         bridge.close()
         bridge.calls.shutdown()
+        await bridge.notifications.async_clear_activities()
 
     entry.async_on_unload(_watch_rings(hass, bridge))
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, shutdown))
@@ -177,6 +177,7 @@ async def async_unload_entry(hass, entry):
     bridge.calls.shutdown()
     hass.data.pop(DOMAIN)
     frontend.remove_extra_js_url(hass, bridge.card_url)
+    await bridge.notifications.async_clear_activities()
     return True
 
 

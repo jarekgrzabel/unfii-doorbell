@@ -202,6 +202,8 @@ class DoorbellOptionsFlow(OptionsFlow):
         values = self.config_entry.options if user_input is None else user_input
         selected = list(dict.fromkeys(values.get("notify_services", [])))
         available = [name for name in selected if name in services]
+        # Live Activities are a per-recipient preference, never a second recipient list.
+        live = [name for name in available if name in values.get("live_services", ())]
         if available != selected:
             errors["notify_services"] = "phone_unavailable"
 
@@ -212,6 +214,7 @@ class DoorbellOptionsFlow(OptionsFlow):
             if not errors:
                 return self.async_create_entry(data={
                     "notify_services": selected,
+                    "live_services": live,
                     "dashboard_path": path,
                     "notify_image": user_input.get("notify_image", False),
                     "notify_language": user_input.get("notify_language", language),
@@ -219,6 +222,9 @@ class DoorbellOptionsFlow(OptionsFlow):
 
         schema = probatio.Schema({
             probatio.Optional("notify_services", default=list): SelectSelector(
+                SelectSelectorConfig(options=services, multiple=True, mode=SelectSelectorMode.LIST)
+            ),
+            probatio.Optional("live_services", default=list): SelectSelector(
                 SelectSelectorConfig(options=services, multiple=True, mode=SelectSelectorMode.LIST)
             ),
             probatio.Optional("dashboard_path"): TextSelector(),
@@ -233,7 +239,7 @@ class DoorbellOptionsFlow(OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=self.add_suggested_values_to_schema(
-                schema, {**values, "notify_services": available}
+                schema, {**values, "notify_services": available, "live_services": live}
             ),
             errors=errors,
         )

@@ -49,15 +49,17 @@
     "step": {
       "init": {
         "title": "Doorbell notifications",
-        "description": "Choose trusted phones with access to the doorbell dashboard, camera and speaker. Answer opens the card on the phone. Tap Talk to turn on the microphone.",
+        "description": "Choose trusted phones with access to the doorbell dashboard, camera and speaker. Tap the alert or Live Activity on your phone to open the card. Tap Talk to turn on the microphone.",
         "data": {
           "notify_services": "Phones",
+          "live_services": "Live Activities (iPhone)",
           "dashboard_path": "Doorbell dashboard path",
           "notify_image": "Show a camera image in the notification",
           "notify_language": "Notification language"
         },
         "data_description": {
           "notify_services": "Clear all selections to turn notifications off. If a phone is missing, open the Home Assistant Companion App on it and allow notifications.",
+          "live_services": "Select phones from the list above. Enable Live Activities for Home Assistant on iOS 17.2 or later. The app must be able to reach HA. The Lock Screen shows an incoming call without a countdown. The timer starts when someone answers. Alerts mirrored to Apple Watch have no buttons. Other phones keep their buttons.",
           "dashboard_path": "For example, /lovelace/doorbell. Enter the path to the view with the card, without the server address or query parameters.",
           "notify_image": "The visitor's image may appear on the lock screen and a paired watch."
         }

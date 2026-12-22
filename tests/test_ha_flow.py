@@ -130,6 +130,7 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
         )
         self.options = {
             "notify_services": ["mobile_app_one", "mobile_app_two"],
+            "live_services": ["mobile_app_one"],
             "dashboard_path": "/lovelace/doorbell",
             "notify_language": "en",
             "notify_image": True,
@@ -140,6 +141,7 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(form["step_id"], "init")
         defaults = form["data_schema"]({})
         self.assertEqual(defaults["notify_services"], [])
+        self.assertEqual(defaults["live_services"], [])
         self.assertFalse(defaults["notify_image"])
         self.assertEqual(defaults["notify_language"], "pl")
         values = form["data_schema"](self.options)
@@ -152,16 +154,51 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
             key.schema: key.description["suggested_value"] for key in form["data_schema"].schema
         }
         self.assertEqual(suggested, self.options)
-        disabled = await self.flow.async_step_init(form["data_schema"]({"notify_services": []}))
+        disabled = await self.flow.async_step_init(
+            form["data_schema"]({**self.options, "notify_services": []})
+        )
         self.assertEqual(disabled["data"]["notify_services"], [])
+        self.assertEqual(disabled["data"]["live_services"], [])
+
+    async def test_upgrade_preserves_classic_notifications(self):
+        previous = {k: v for k, v in self.options.items() if k != "live_services"}
+        self.entry.options = previous
+        form = await self.flow.async_step_init()
+        suggested = {
+            key.schema: key.description["suggested_value"] for key in form["data_schema"].schema
+        }
+        expected = {**previous, "live_services": []}
+        self.assertEqual(suggested, expected)
+        saved = await self.flow.async_step_init(form["data_schema"](previous))
+        self.assertEqual(saved["data"], expected)
+
+    async def test_live_activities_never_add_recipients(self):
+        form = await self.flow.async_step_init()
+        both = ["mobile_app_one", "mobile_app_two"]
+        for phones, expected in ((both, both), (both[1:], both[1:]), ([], [])):
+            values = form["data_schema"]({
+                **self.options, "notify_services": phones, "live_services": [*both, *both],
+            })
+            result = await self.flow.async_step_init(values)
+            self.assertEqual(result["data"]["notify_services"], phones)
+            self.assertEqual(result["data"]["live_services"], expected)
+
+        self.entry.options = {**self.options, "live_services": both}
+        del self.services["notify"]["mobile_app_one"]
+        changed = await self.flow.async_step_init()
+        self.assertEqual(changed["errors"]["notify_services"], "phone_unavailable")
+        for key in changed["data_schema"].schema:
+            if key.schema in ("notify_services", "live_services"):
+                self.assertEqual(key.description["suggested_value"], ["mobile_app_two"])
 
     async def test_reject_other_services_and_recheck_availability(self):
         import probatio
 
         form = await self.flow.async_step_init()
         for service in ("email", "notify", "mobile_app_unknown", "notify.mobile_app_one"):
-            with self.assertRaises(probatio.Invalid):
-                form["data_schema"]({**self.options, "notify_services": [service]})
+            for field in ("notify_services", "live_services"):
+                with self.assertRaises(probatio.Invalid):
+                    form["data_schema"]({**self.options, field: [service]})
         with self.assertRaises(probatio.Invalid):
             form["data_schema"]({**self.options, "notify_language": "xx"})
         self.services.clear()

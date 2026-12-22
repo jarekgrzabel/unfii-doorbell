@@ -174,13 +174,110 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.press(self.ring_event())
         self.entry.async_create_background_task.assert_not_called()
         self.bridge.calls._expire()
-        push = self.enable_push()
+        push = self.enable_push(live_services=["mobile_app_one"])
         token = await self.begin(source="phone")
         app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
         app.stop(self.hass, self.conn, {"id": 3, "session": token})
         self.press(self.ring_event(kind="motion"))
         await self.delivered()
         push.assert_not_awaited()
+
+    async def test_live_activities_ring_answer_and_disconnect(self):
+        phones = ["mobile_app_one", "mobile_app_two"]
+        push = self.enable_push(live_services=phones)
+        self.enterContext(patch.object(app.notifications, "_REGISTRATION_GRACE", 0))
+        self.press(self.ring_event())
+        self.press(self.ring_event())
+        self.assertEqual(len(await self.delivered()), 4)
+        token = await self.begin(source="tablet")
+        self.assertEqual(len(await self.delivered()), 4)
+        for _ in range(2):
+            app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
+        answered_at = self.bridge.calls.snapshot()["answered_at"]
+        self.assertEqual(len(await self.delivered()), 8)
+        self.conn.subscriptions[(app.DOMAIN, token)]()
+        self.assertEqual(len(await self.delivered()), 12)
+
+        for phone in phones:
+            items = [c.args[2] for c in push.await_args_list if c.args[1] == phone]
+            self.assertTrue(all("actions" not in p["data"] for p in items))
+            self.assertNotIn(token, repr(items))
+            self.assertNotIn("Example", repr(items))
+            ring, active, end = [p for p in items if p["data"].get("live_update")
+                                  or p["message"] == "clear_notification"]
+            tag = ring["data"]["tag"]
+            self.assertLessEqual(len(tag), 64)
+            self.assertEqual(active["data"]["tag"], tag)
+            self.assertEqual(ring["title"], active["title"])
+            self.assertEqual(ring["data"]["url"], "/lovelace/doorbell?unifi_doorbell=answer")
+            for key in ("chronometer", "when", "when_relative", "progress", "image", "entity_id"):
+                self.assertNotIn(key, ring["data"])
+            self.assertNotIn("Alex", str(ring))
+            self.assertEqual(active["data"]["critical_text"], "Alex")
+            self.assertTrue(active["data"]["chronometer"])
+            self.assertTrue(active["data"]["silent"])
+            self.assertEqual(active["data"]["when"], int(answered_at))
+            self.assertFalse(active["data"].get("when_relative"))
+            self.assertEqual(active["data"]["url"], "/lovelace/doorbell?unifi_doorbell=preview")
+            self.assertEqual(end, {"message": "clear_notification", "data": {"tag": tag}})
+            regular = [p for p in items if p["data"]["tag"] != tag]
+            self.assertEqual(len(regular), 3)
+            self.assertEqual(len({p["data"]["tag"] for p in regular}), 1)
+            self.assertEqual(regular[0]["data"]["entity_id"], "camera.entry")
+            self.assertEqual(regular[0]["data"]["url"], ring["data"]["url"])
+            self.assertIn("Alex", regular[1]["message"])
+            self.assertNotIn("Alex", str(regular[2]))
+
+    async def test_live_selection_cannot_add_recipients_and_missed_ring_clears(self):
+        push = self.enable_push(notify_language="en", live_services=["mobile_app_one", "mobile_app_unknown"])
+        self.enterContext(patch.object(app.notifications, "_REGISTRATION_GRACE", 0))
+        self.press(self.ring_event())
+        self.assertEqual(len(await self.delivered()), 3)
+        self.bridge.calls._expire()
+        self.assertEqual(len(await self.delivered()), 6)
+        self.assertEqual({c.args[1] for c in push.await_args_list}, {"mobile_app_one", "mobile_app_two"})
+        first = [c.args[2] for c in push.await_args_list if c.args[1] == "mobile_app_one"]
+        second = [c.args[2] for c in push.await_args_list if c.args[1] == "mobile_app_two"]
+        self.assertEqual(len(second), 2)
+        self.assertEqual(second[0]["data"]["actions"][0]["title"], "Answer")
+        self.assertTrue(all("actions" not in p["data"] for p in first))
+        self.assertEqual(sum(p["message"] == "clear_notification" for p in first), 1)
+        self.assertTrue(any("Missed" in p["message"] for p in first))
+        self.assertNotIn("chronometer", repr(first))
+        self.caller.assert_not_called()
+
+    async def test_fast_hangup_skips_stale_live_update(self):
+        self.enable_push(notify_services=["mobile_app_one"], live_services=["mobile_app_one"])
+        self.enterContext(patch.object(app.notifications, "_REGISTRATION_GRACE", 0.1))
+        self.press(self.ring_event())
+        await self.delivered()
+        token = await self.begin()
+        app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
+        await asyncio.sleep(0)
+        app.stop(self.hass, self.conn, {"id": 3, "session": token})
+        messages = await self.delivered()
+        self.assertFalse(any("chronometer" in m["data"] for m in messages))
+        self.assertEqual(sum(m["message"] == "clear_notification" for m in messages), 1)
+
+    async def test_live_clear_even_if_doorbell_disappears_or_phone_disabled(self):
+        self.enable_push(live_services=["mobile_app_one", "mobile_app_two"])
+        self.enterContext(patch.object(app.notifications, "_REGISTRATION_GRACE", 0))
+        self.press(self.ring_event())
+        await self.delivered()
+        self.entry.options = {}
+        self.camera.disabled = True
+        self.bridge.calls._expire()
+        updates = (await self.delivered())[4:]
+        self.assertEqual(len(updates), 2)
+        self.assertTrue(all(p["message"] == "clear_notification" for p in updates))
+
+    async def test_live_cleanup_on_unload(self):
+        self.enable_push(live_services=["mobile_app_one"])
+        self.press(self.ring_event())
+        initial = await self.delivered()
+        tag, = [p["data"]["tag"] for p in initial if p["data"].get("live_update")]
+        await app.async_unload_entry(self.hass, self.entry)
+        self.assertEqual((await self.delivered())[-1], {"message": "clear_notification", "data": {"tag": tag}})
 
     async def test_missing_service_no_photo_call_failure_and_timeout(self):
         self.enable_push(notify_language="en", notify_image=False,
