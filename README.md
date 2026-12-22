@@ -4,14 +4,25 @@
 
 [Polska instrukcja](README.pl.md) · [Add to HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Set up in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell)
 
-Answer a **UniFi Protect G4 Doorbell Pro PoE** from a Home Assistant dashboard. See the visitor, talk both ways and optionally open a gate without leaving the call. The integration includes a dashboard card in English and Polish. The microphone stays off until you tap **Talk** or **Test microphone**.
+Answer a **UniFi Protect G4 Doorbell Pro PoE** from a Home Assistant dashboard. See the visitor, check who answered, talk both ways and optionally open a gate without leaving the call. The integration includes a dashboard card in English and Polish. The microphone stays off until you tap **Talk** or **Test microphone**.
+
+**Upgrading to 0.2.0** — Download the update in HACS, restart Home Assistant Core and reload the dashboard on each phone and tablet. Keep your existing integration and card settings.
+
+## Who answered?
+
+Open the same card on each device. Home Assistant pushes live call updates over its authenticated WebSocket to users with doorbell access. Open **Recent calls in HA** to see the last ten completed or missed calls. HA keeps this history in memory until you reload the integration or restart HA.
+
+- **Phone or browser** — The integration uses the first name from the signed-in HA account. Use a separate account for each person. Two phones sharing an account show the same name.
+- **Shared tablet** — The card detects tablets automatically and displays **Answered on the tablet** because anyone in the household could be using it.
+- **Answered** — A call counts as answered once HA sends the first audio packets to the doorbell. Watching video, listening or testing the microphone leaves the call available to others. Only one person can talk at a time.
+- **Unanswered in HA** — Enable the UniFi Protect ring event entity on the same doorbell for automatic ring detection. After 45 seconds without an answer through this integration, the call is marked as missed in HA. Calls answered in the Protect app are invisible to this integration.
 
 ## Before installing
 
 - Home Assistant Core 2026.12 or later, HACS or Marketplace, and the built-in [UniFi Protect integration](https://www.home-assistant.io/integrations/unifiprotect/) with a working public API connection. Enable the main camera and speaker entities for the same doorbell. The existing Protect account must be able to start talkback.
 - The camera must provide live WebRTC video **and audio** to Home Assistant. The built-in go2rtc integration can supply the stream. No extra go2rtc server, API key in dashboard YAML or public RTP port is needed.
 - Use HTTPS and a browser with microphone access and WebCodecs Opus encoding. In Fully Kiosk Browser, allow microphone access both in Android and in Fully. The Home Assistant user needs camera read and speaker control permissions.
-- Only one doorbell and one outgoing call are supported at a time. The original implementation was tested with two-way speech on a Galaxy Tab A8 running Fully Kiosk and HA Core 2026.12.2. The packaged version changes setup and card registration. Other doorbell models are not enabled.
+- The integration supports one doorbell. The original implementation was tested with two-way speech on a Galaxy Tab A8 running Fully Kiosk and HA Core 2026.12.2. Other doorbell models are not enabled.
 
 ## Install from a custom repository
 
@@ -40,17 +51,18 @@ back_path: /lovelace/overview
 | Setting | Effect |
 | --- | --- |
 | `gate` | Adds a two-step **Open gate** button for a closed cover that supports opening. **Open now** sends a real `cover.open_cover` command as the signed-in user. Confirmation expires after ten seconds. |
-| `ring` | Shows a banner for 30 seconds after the selected doorbell event. Choose a ring-only event entity. |
+| `ring` | Provides a fallback banner for up to 30 seconds after the selected doorbell event. Shared call status takes priority. Choose a ring-only event entity. |
 | `back_path` | Adds a **Back** button that ends audio and returns to a local HA path. |
+| `source` | Overrides automatic device detection with `tablet`, `phone` or `browser`. Use e.g. `source: tablet` only on a dedicated tablet view. Omit this setting on a view shared with phones. |
 
-This first version leaves existing notifications and tablet wake settings alone. Automatically opening the view on a ring requires a separate automation. The card does not track who answered through other devices or the Protect app.
+Answering a call leaves the gate untouched. The integration sends no push notifications and preserves your existing automations. Waking a tablet or opening the view on a ring requires a separate automation.
 
 ## Test a call
 
 1. Check that the live indicator shows a frame rate and **audio**. Tap **Listen** to hear the visitor.
 2. Tap **Test microphone** and speak. This five-second test stays on your device.
-3. Tap **Talk** and check speech with someone outside. A rising frame count means HA sent packets. Only the person at the door can confirm audibility.
-4. To check the gate UI without moving it, choose **Open gate → Cancel**. Tap **End call** when finished.
+3. Have someone ring the bell. Tap **Talk** on one phone and check speech with the visitor. The other phone and tablet should show who answered. A rising frame count means HA sent packets. Only the person at the door can confirm audibility.
+4. To check the gate UI without moving it, choose **Open gate → Cancel**. Tap **End call** and check the history on another device. Repeat from the tablet to verify the **Answered on the tablet** label.
 
 ## Privacy and troubleshooting
 

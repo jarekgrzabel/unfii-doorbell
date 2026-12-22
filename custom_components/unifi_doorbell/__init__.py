@@ -1,8 +1,10 @@
 """UniFi Doorbell. Home Assistant authenticates both directions of the call."""
 
 import asyncio
+from datetime import datetime
 from pathlib import Path
 import secrets
+from time import time
 
 import probatio as vol
 
@@ -11,8 +13,11 @@ from homeassistant.components import frontend, websocket_api as ws
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP, STATE_UNAVAILABLE
 from homeassistant.core import callback
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, entity_registry as er
+from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+from homeassistant.helpers.event import TrackStates, async_track_state_change_filtered
 
+from .calls import CallLog
 from .const import DOMAIN, VERSION
 from .targets import PROTECT, resolve_entities
 from .transport import Sender
@@ -21,6 +26,42 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 CARD_URL = f"/{DOMAIN}/unifi-doorbell.js?v={VERSION}"
 MAX_DURATION = 120
 IDLE_TIMEOUT = 4
+CALL_CHANGED = f"{DOMAIN}_call_changed"
+
+
+def _display_name(user):
+    """Share only a short HA display name, never a user ID or email address."""
+    parts = (user.name or "").split()
+    if not parts or "@" in parts[0]:
+        return None
+    return "".join(char for char in parts[0] if char.isprintable())[:32] or None
+
+
+def _watch_rings(hass, bridge):
+    """Follow event entity renames and ignore restored/other cameras' events."""
+    @callback
+    def changed(event):
+        state = event.data["new_state"]
+        old = event.data["old_state"]
+        if (state is None or old is None or state.attributes.get("event_type") != "ring"
+                or old.state == state.state):
+            return
+        try:
+            stamp = datetime.fromisoformat(state.state)
+            if stamp.tzinfo is None or not -5 <= time() - stamp.timestamp() <= 30:
+                return
+        except ValueError:
+            return
+        entity = er.async_get(hass).async_get(state.entity_id)
+        pair = resolve_entities(hass, bridge.data)
+        if (entity and pair and entity.platform == PROTECT and not entity.disabled
+                and entity.device_id == pair[0].device_id
+                and entity.config_entry_id == pair[0].config_entry_id):
+            bridge.calls.ring(state.attributes.get("event_id") or state.state)
+
+    return async_track_state_change_filtered(
+        hass, TrackStates(all_states=False, entities=set(), domains={"event"}), changed
+    ).async_remove
 
 
 def _permitted(conn, camera, speaker) -> bool:
@@ -56,8 +97,9 @@ def _target(hass, camera, speaker):
 class Intercom:
     """One pending or active call. Everything runs on the HA event loop."""
 
-    def __init__(self, data):
+    def __init__(self, hass, data):
         self.data = data
+        self.calls = CallLog(lambda: async_dispatcher_send(hass, CALL_CHANGED))
         self.entities = None
         self.owner = None
         self.token = None
@@ -77,13 +119,15 @@ class Intercom:
         if self.sender:
             self.sender.close()
             self.sender = None
+        self.calls.close()
 
-    def reserve(self, conn, entities):
+    def reserve(self, conn, entities, source):
         self.owner = conn
         self.entities = entities
         self.token = secrets.token_urlsafe(24)
         # HA invokes subscription callbacks when the WebSocket disconnects.
         conn.subscriptions[(DOMAIN, self.token)] = lambda: self.close(disconnected=True)
+        self.calls.reserve(_display_name(conn.user), source)
         return self.token
 
     def owns(self, conn, token):
@@ -104,7 +148,7 @@ async def async_setup(hass, config):
     await hass.http.async_register_static_paths([
         StaticPathConfig(f"/{DOMAIN}", str(Path(__file__).parent / "frontend"), False)
     ])
-    for handler in (status, start, send, stop):
+    for handler in (status, subscribe, start, send, stop):
         ws.async_register_command(hass, handler)
     return True
 
@@ -113,20 +157,26 @@ async def async_setup_entry(hass, entry):
     """Bind the singleton session manager to the configured registry entries."""
     if DOMAIN in hass.data:
         return False
-    bridge = hass.data[DOMAIN] = Intercom(entry.data)
+    bridge = hass.data[DOMAIN] = Intercom(hass, entry.data)
 
     @callback
     def shutdown(_event):
         bridge.close()
+        bridge.calls.shutdown()
 
+    entry.async_on_unload(_watch_rings(hass, bridge))
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, shutdown))
     frontend.add_extra_js_url(hass, CARD_URL)
+    async_dispatcher_send(hass, CALL_CHANGED)
     return True
 
 
 async def async_unload_entry(hass, entry):
     """Close the microphone route before removing the card from new pages."""
-    hass.data.pop(DOMAIN).close()
+    bridge = hass.data[DOMAIN]
+    bridge.close()
+    bridge.calls.shutdown()
+    hass.data.pop(DOMAIN)
     frontend.remove_extra_js_url(hass, CARD_URL)
     return True
 
@@ -154,13 +204,40 @@ def _ready(hass, conn, msg):
 def status(hass, conn, msg):
     """Resolve the camera without opening the microphone or a Protect session."""
     if result := _ready(hass, conn, msg):
-        _, (camera, _speaker), _target_info = result
-        conn.send_result(msg["id"], {"ready": True, "camera": camera})
+        bridge, (camera, _speaker), _target_info = result
+        conn.send_result(msg["id"], {
+            "ready": True, "camera": camera, "version": VERSION,
+            "call": bridge.calls.snapshot(),
+        })
+
+
+@ws.websocket_command({vol.Required("type"): f"{DOMAIN}/subscribe"})
+@callback
+def subscribe(hass, conn, msg):
+    """Send an initial snapshot and push changes only to authorized viewers."""
+    if not (result := _ready(hass, conn, msg)):
+        return
+    configured = result[0].data
+    key = msg["id"]
+
+    @callback
+    def publish():
+        bridge = hass.data.get(DOMAIN)
+        if not bridge or configured != bridge.data:
+            return
+        pair = resolve_entities(hass, bridge.data)
+        if pair and _permitted(conn, pair[0].entity_id, pair[1].entity_id):
+            conn.send_event(key, bridge.calls.snapshot())
+
+    conn.subscriptions[key] = async_dispatcher_connect(hass, CALL_CHANGED, publish)
+    conn.send_result(key)
+    publish()
 
 
 @ws.websocket_command({
     vol.Required("type"): f"{DOMAIN}/start",
     vol.Required("camera"): str,
+    vol.Optional("source"): vol.In(("phone", "tablet", "browser")),
 })
 @ws.async_response
 async def start(hass, conn, msg):
@@ -174,7 +251,7 @@ async def start(hass, conn, msg):
     if bridge.owner is not None:
         conn.send_error(msg["id"], "busy", "Doorbell in use.")
         return
-    token = bridge.reserve(conn, ids)
+    token = bridge.reserve(conn, ids, msg.get("source", "browser"))
     api, camera_id = target
     try:
         async with asyncio.timeout(6):
@@ -243,6 +320,8 @@ def send(hass, conn, msg):
         conn.send_error(msg["id"], "transport", "Cannot send audio.")
         return
     bridge.last = now
+    if sent:
+        bridge.calls.answered()
     conn.send_result(msg["id"], {"sent": sent})
 
 

@@ -2,14 +2,25 @@
 
 [Dodaj do HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Skonfiguruj w Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell) · [English](README.md)
 
-Karta do rozmowy z gościem przy **G4 Doorbell Pro PoE**. W jednym widoku masz obraz na żywo, odsłuch, mikrofon i opcjonalne otwieranie bramy. Możesz używać jej w Fully Kiosk Browser bez przełączania aplikacji.
+Karta do rozmowy z gościem przy **G4 Doorbell Pro PoE**. W jednym widoku widzisz obraz z kamery, sprawdzasz, kto odebrał, rozmawiasz z gościem i opcjonalnie otwierasz bramę. Możesz używać karty w Fully Kiosk Browser bez przełączania aplikacji.
+
+**Aktualizacja do 0.2.0** — Pobierz aktualizację w HACS, uruchom ponownie Home Assistant Core i odśwież widok na każdym telefonie i tablecie. Zachowaj obecną konfigurację integracji i karty.
+
+## Kto odebrał?
+
+Otwórz tę samą kartę na każdym urządzeniu. Home Assistant przesyła status rozmowy na żywo przez uwierzytelnione połączenie WebSocket do użytkowników z dostępem do dzwonka. W sekcji **Ostatnie połączenia w HA** znajdziesz dziesięć ostatnich zakończonych lub nieodebranych połączeń. HA przechowuje historię w pamięci do przeładowania integracji lub restartu HA.
+
+- **Telefon lub przeglądarka** — Integracja pokazuje imię z konta użytkownika zalogowanego w HA. Każdy domownik powinien mieć osobne konto. Jeśli oba telefony korzystają z jednego konta, na karcie pojawi się to samo imię.
+- **Wspólny tablet** — Karta automatycznie rozpoznaje tablet i pokazuje podpis **Odebrano na tablecie**, bo może z niego korzystać każdy domownik.
+- **Odebrano** — HA uznaje rozmowę za odebraną po wysłaniu pierwszych pakietów dźwięku do dzwonka. Podgląd, odsłuch i test mikrofonu pozostawiają innym możliwość odebrania. Tylko jedna osoba może mówić naraz.
+- **Nieodebrane w HA** — Włącz encję zdarzenia naciśnięcia dzwonka w UniFi Protect dla tego samego urządzenia. Integracja automatycznie wykryje dzwonienie. Po 45 sekundach bez odpowiedzi przez kartę oznaczy połączenie jako nieodebrane w HA. Odbieranie w aplikacji Protect pozostaje niewidoczne dla integracji.
 
 ## Przygotowanie
 
 - Potrzebujesz HA Core od 2026.12, działającej integracji [UniFi Protect](https://www.home-assistant.io/integrations/unifiprotect/) z dostępem do publicznego API Protect oraz włączonych encji głównej kamery i głośnika tego samego dzwonka. Konto Protect musi móc rozpocząć rozmowę.
 - W HA sprawdź, czy przez WebRTC docierają obraz i dźwięk. Możesz korzystać z wbudowanej integracji go2rtc.
 - Otwórz HA przez HTTPS. Przeglądarka musi obsługiwać mikrofon i kodowanie Opus przez WebCodecs. Na tablecie sprawdź uprawnienia mikrofonu w Androidzie i w Fully. Użytkownik HA musi mieć dostęp do podglądu kamery i sterowania głośnikiem.
-- Pierwsza wersja obsługuje jeden dzwonek i jedną rozmowę naraz. Dwukierunkową rozmowę potwierdzono w prototypie na Galaxy Tab A8 z Fully Kiosk i HA 2026.12.2. Wersja HACS ma nowy sposób konfiguracji i ładowania karty.
+- Integracja obsługuje jeden dzwonek. Dwukierunkową rozmowę potwierdzono w prototypie na Galaxy Tab A8 z Fully Kiosk i HA 2026.12.2.
 
 ## Instalacja
 
@@ -24,9 +35,9 @@ type: custom:unifi-doorbell
 
 Przy instalacji ręcznej skopiuj katalog `custom_components/unifi_doorbell` do folderu `custom_components/` w konfiguracji HA i kontynuuj od restartu w kroku 2.
 
-## Brama, dzwonek i powrót
+## Opcje karty
 
-Wszystkie trzy opcje są niezależne. Podstaw własne identyfikatory encji i adres widoku. Usuń niepotrzebne wiersze.
+Wszystkie opcje są niezależne. Podstaw własne identyfikatory encji i adres widoku. Usuń niepotrzebne wiersze.
 
 ```yaml
 type: custom:unifi-doorbell
@@ -36,17 +47,18 @@ back_path: /lovelace/overview
 ```
 
 - `gate` udostępnia przycisk dla zamkniętej bramy typu `cover`, która obsługuje otwieranie. Dopiero **Otwórz teraz** wysyła fizyczne polecenie w imieniu użytkownika HA. Potwierdzenie wygasa po 10 sekundach.
-- `ring` wyświetla przez 30 sekund informację o naciśnięciu dzwonka. Wybierz encję zdarzenia przeznaczoną wyłącznie do dzwonienia.
+- `ring` pozwala dodatkowo wyświetlić informację o naciśnięciu dzwonka przez maksymalnie 30 sekund. Wspólny status rozmowy ma pierwszeństwo. Wybierz encję zdarzenia przeznaczoną wyłącznie do dzwonienia.
 - `back_path` dodaje przycisk **Wróć**. Kończy rozmowę i wraca do wskazanego widoku HA.
+- `source` pozwala ręcznie ustawić typ urządzenia na `tablet`, `phone` lub `browser`. Użyj np. `source: tablet` tylko w widoku przeznaczonym dla tabletu. W widoku wspólnym z telefonami pomiń tę opcję.
 
-Ta wersja zachowuje dotychczasowe powiadomienia i ustawienia tabletu. Automatyczne wybudzenie i otwieranie widoku po dzwonku wymaga osobnej automatyzacji. Karta nie pokazuje jeszcze, kto odebrał na innym urządzeniu lub w Protect.
+Odebranie rozmowy nie otwiera bramy. Integracja nie wysyła powiadomień na telefony i zachowuje dotychczasowe automatyzacje. Do wybudzania tabletu i otwierania widoku po naciśnięciu dzwonka potrzebujesz osobnej automatyzacji.
 
 ## Pierwsza rozmowa
 
 1. Sprawdź liczbę klatek i napis **audio**. Włącz **Odsłuch**.
-2. Wybierz **Test mikrofonu** i mów przez pięć sekund. Ten test pozostaje na tablecie.
-3. Wybierz **Rozmawiaj** i zamień kilka słów z osobą przy dzwonku. Licznik potwierdza wysłanie ramek przez HA. Słyszalność potwierdzi rozmówca.
-4. Żeby sprawdzić sterowanie bez poruszania bramą, wybierz **Otwórz bramę → Anuluj**. Po rozmowie dotknij **Zakończ**.
+2. Wybierz **Test mikrofonu** i mów przez pięć sekund. Ten test pozostaje na urządzeniu.
+3. Poproś kogoś o naciśnięcie dzwonka. Na jednym telefonie wybierz **Rozmawiaj** i zamień kilka słów z gościem. Na drugim telefonie i tablecie sprawdź, czy widać imię osoby, która odebrała. Licznik potwierdza wysłanie ramek przez HA. Słyszalność potwierdzi rozmówca.
+4. Żeby sprawdzić sterowanie bez poruszania bramą, wybierz **Otwórz bramę → Anuluj**. Dotknij **Zakończ** i sprawdź historię na innym urządzeniu. Powtórz próbę, odbierając na tablecie, i sprawdź podpis **Odebrano na tablecie**.
 
 ## Prywatność i rozwiązywanie problemów
 

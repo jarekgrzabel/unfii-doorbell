@@ -14,7 +14,8 @@ function setup(config = { gate }) {
   const elem = selector => nodes[selector] ??= {
     disabled: false, hidden: ["#notice", "#gate", "#back"].includes(selector), muted: true,
     textContent: "", style: {}, classList: { toggle() {}, add() {}, remove() {} },
-    querySelector: child => elem(selector + " " + child), setAttribute() {}, replaceChildren() {},
+    querySelector: child => elem(selector + " " + child), setAttribute() {},
+    replaceChildren(...children) { this.children = children; },
     play: async () => {},
   };
   const labels = Array.from(source.matchAll(/data-label="([a-zA-Z]+)"/g), match => ({ dataset: { label: match[1] } }));
@@ -39,7 +40,8 @@ function setup(config = { gate }) {
     HTMLElement: class {
       attachShadow() { return this.shadowRoot = { querySelector: elem, querySelectorAll: () => labels }; }
     },
-    document: { hidden: false }, Date: { now: () => now, parse: Date.parse },
+    document: { hidden: false, createElement: tag => ({ tag, append(...children) { this.children = children; } }) },
+    Date: { now: () => now, parse: Date.parse },
     setTimeout: schedule, clearTimeout: cancel, setInterval: schedule, clearInterval: cancel,
     isSecureContext: true, btoa,
     navigator: { mediaDevices: { getUserMedia: async () => { audio.requests++; return mic; } } },
@@ -97,7 +99,7 @@ test("all controls are optional and config cannot substitute an arbitrary camera
   assert.equal(services.length, 0);
   for (const cfg of [
     { gate: "light.test" }, { gate: "cover.a,cover.b" }, { ring: "sensor.test" },
-    { camera: "camera.other" }, { back_path: "https://example.invalid" },
+    { camera: "camera.other" }, { source: "override-user" }, { back_path: "https://example.invalid" },
     { back_path: "//example.invalid" }, { back_path: "/\\example.invalid" },
   ]) assert.throws(() => card.setConfig(cfg));
   card.setConfig({ gate, ring: "event.doorbell", back_path: "/dashboard/home" });
@@ -200,6 +202,137 @@ test("a changed backend camera refuses talk and prompts a refresh", async () => 
   assert.equal(card.video.muted, true);
   assert.equal(audio.stops, 1);
   assert.equal(card.mic, null);
+});
+
+test("start reports only the display type, including Fully, tablets and phones", async () => {
+  for (const [ua, fully, override, expected] of [
+    ["Android Mobile", true, null, "tablet"],
+    ["Android 14 SM-X200 Mobile", false, null, "tablet"],
+    ["iPhone Mobile", false, null, "phone"],
+    ["Android Mobile", false, null, "phone"],
+    ["Android", false, null, "tablet"],
+    ["iPad Mobile", false, null, "tablet"],
+    ["Linux", false, null, "browser"],
+    ["Linux", false, "tablet", "tablet"],
+  ]) {
+    const { card, stream, context, requests } = setup({ source: override });
+    context.fully = fully;
+    context.navigator.userAgent = ua;
+    stream();
+    card.setCall({ state: "idle" });
+    assert.equal(card.el("#callTime").textContent.toLowerCase(), expected);
+    await card.startMic(false);
+    assert.equal(requests[0].source, expected);
+    assert.deepEqual(Object.keys(requests[0]).sort(), ["camera", "source", "type"]);
+    card.stopMic();
+  }
+});
+
+test("live status is shared, with history, localized labels and independent listening and gate controls", async () => {
+  const { card, elem, requests, services, audio, stream, advance } = setup({ gate, ring: "event.button" });
+  let update, unsubscribed = 0;
+  const original = card.h.callWS;
+  card.h.callWS = async msg => msg.type === "unifi_doorbell/status"
+    ? { ready: true, camera, call: { state: "ringing", ring_at: 4 } } : original(msg);
+  card.h.connection = { async subscribeMessage(cb, msg) {
+    assert.equal(msg.type, "unifi_doorbell/subscribe");
+    update = cb;
+    return () => { unsubscribed++; };
+  } };
+  card.isConnected = true;
+  card.launch();
+  await flush();
+  assert.equal(elem("#callState").textContent, "Someone rang the doorbell");
+  assert.ok(update);
+  const run = card.run;
+  stream();
+  card.run = run;
+  advance(6000);
+  card.hass = { ...card.h, language: "pl",
+    states: { ...card.h.states, "event.button": { state: new Date(4000).toISOString() } } };
+  update({ state: "connecting", source: "phone" });
+  assert.equal(elem("#callState").textContent, "Ktoś się łączy…");
+  assert.equal(elem("#call").disabled, true);
+  const session = { name: "Alex", source: "phone", ring_at: 4, answered_at: 5 };
+  update({ state: "active", ...session, name: null });
+  assert.equal(elem("#callState").textContent, "Rozmowa w toku");
+  update({ state: "active", ...session });
+  assert.equal(elem("#callState").textContent, "Rozmawia · Alex");
+  assert.equal(elem("#call").disabled, true);
+  await card.startMic(false);
+  assert.equal(audio.requests, 0);
+  assert.equal(elem("#listen").disabled, false);
+  elem("#listen").onclick();
+  assert.equal(card.video.muted, false);
+  card.askGate();
+  assert.equal(elem("#choice").hidden, false);
+  assert.equal(services.length, 0);
+  const ended = { state: "ended", ...session, ended_at: 6 };
+  update({ ...ended, history: [ended, { state: "missed", ring_at: 1, ended_at: 2 }] });
+  assert.equal(elem("#callState").textContent, "Odebrano · Alex");
+  assert.equal(elem("#history").hidden, false);
+  assert.equal(elem("#recent").children[1].children[0].textContent, "Nieodebrane w HA");
+  assert.ok(elem("#callTime").textContent);
+  assert.equal(elem("#call").disabled, false);
+  update({ ...ended, source: "tablet" });
+  assert.equal(elem("#callState").textContent, "Odebrano na tablecie");
+  card.leave();
+  update({ state: "active", ...session });
+  assert.equal(unsubscribed, 1);
+  assert.doesNotMatch(elem("#callState").textContent, /Alex/);
+  assert.equal(elem("#recent").children.length, 0);
+  assert.equal(requests.some(r => r.type === "unifi_doorbell/start"), false);
+});
+
+test("a remote answer during microphone permission cancels the local start and releases late input", async () => {
+  const { card, stream, audio, requests } = setup({});
+  stream();
+  const start = card.startMic(false);
+  assert.equal(audio.requests, 1);
+  card.setCall({ state: "active", name: "Alex", source: "phone" });
+  await start;
+  assert.equal(audio.stops, 1);
+  assert.equal(card.mic, null);
+  assert.equal(requests.length, 0);
+});
+
+test("own reservation arriving before start response leaves the hang-up control enabled", async () => {
+  const { card, stream, elem, requests } = setup({});
+  stream();
+  const original = card.h.callWS;
+  card.h.callWS = msg => {
+    if (msg.type === "unifi_doorbell/start") card.setCall({ state: "connecting" });
+    return original(msg);
+  };
+  await card.startMic(false);
+  card.setCall({ state: "active", source: "tablet" });
+  assert.equal(elem("#callState").textContent, "Call in progress on the tablet");
+  assert.equal(elem("#call").disabled, false);
+  elem("#call").onclick({ isTrusted: true });
+  assert.equal(requests.at(-1).type, "unifi_doorbell/stop");
+});
+
+test("subscription fallback checks status only while visible, stale subscriptions unsubscribe", async () => {
+  const { card, stream, advance, elem } = setup({});
+  stream();
+  let reads = 0, unsubs = 0;
+  card.h.callWS = async () => {
+    reads++;
+    return { camera, call: { state: "missed", ring_at: 2 } };
+  };
+  await card.watchCalls(card.run);
+  advance(3000);
+  await flush();
+  assert.equal(elem("#callState").textContent, "Unanswered in HA");
+  card.leave();
+  advance(3000);
+  assert.equal(reads, 1);
+  stream();
+  card.h.connection = { async subscribeMessage() { return () => { unsubs++; }; } };
+  const pending = card.watchCalls(card.run);
+  card.leave();
+  await pending;
+  assert.equal(unsubs, 1);
 });
 
 test("gate confirmation and cancel preserve an active conversation", async () => {

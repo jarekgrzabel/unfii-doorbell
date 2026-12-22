@@ -4,6 +4,7 @@ Run with python3 -B -m unittest discover -s tests -p test_backend.py.
 """
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 import importlib.util
 from pathlib import Path
 import struct
@@ -22,13 +23,20 @@ def load_component():
     websocket = NS(websocket_command=lambda _: identity, async_response=identity)
     stubs = {
         "test_doorbell": module,
-        "probatio": NS(Required=identity),
+        "probatio": NS(Required=identity, Optional=identity, In=identity),
         "homeassistant.auth.permissions.const": NS(POLICY_CONTROL="control", POLICY_READ="read"),
         "homeassistant.components": NS(websocket_api=websocket, frontend=MagicMock()),
         "homeassistant.components.http": NS(StaticPathConfig=lambda *args: args),
         "homeassistant.const": NS(EVENT_HOMEASSISTANT_STOP="stop", STATE_UNAVAILABLE="unavailable"),
         "homeassistant.core": NS(callback=identity),
         "homeassistant.helpers": NS(device_registry=registry, entity_registry=registry, config_validation=MagicMock()),
+        "homeassistant.helpers.dispatcher": NS(
+            async_dispatcher_connect=lambda hass, signal, cb: hass.listen(cb),
+            async_dispatcher_send=lambda hass, signal: [cb() for cb in list(hass.viewers)],
+        ),
+        "homeassistant.helpers.event": NS(
+            TrackStates=NS, async_track_state_change_filtered=lambda hass, track, cb: hass.watch(track, cb)
+        ),
     }
     with patch.dict(sys.modules, stubs):
         spec.loader.exec_module(module)
@@ -43,8 +51,8 @@ TARGET = NS(codec="opus", url="rtp://192.168.10.2:7004")
 
 def connection():
     return NS(
-        user=NS(is_active=True, permissions=NS(check_entity=MagicMock(return_value=True))),
-        subscriptions={}, send_result=MagicMock(), send_error=MagicMock(),
+        user=NS(name="Alex Example", is_active=True, permissions=NS(check_entity=MagicMock(return_value=True))),
+        subscriptions={}, send_result=MagicMock(), send_error=MagicMock(), send_event=MagicMock(),
     )
 
 
@@ -63,27 +71,121 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.speaker = NS(id="speaker-uuid", entity_id="media_player.entry", **fields)
         entry = NS(domain="unifiprotect", state=NS(value="loaded"),
                    runtime_data=NS(api=self.api))
-        registry = {self.camera.id: self.camera, self.speaker.id: self.speaker, "device": self.device}
+        self.ring = NS(entity_id="event.bell", **fields)
+        registry = {self.camera.id: self.camera, self.speaker.id: self.speaker, "device": self.device,
+                    self.ring.entity_id: self.ring}
         self.entry = MagicMock(data={"camera_id": self.camera.id, "speaker_id": self.speaker.id})
         self.hass = NS(
             config_entries=NS(async_get_entry=lambda _: entry),
             registry=NS(async_get=registry.get),
-            data={}, bus=MagicMock(), states=NS(get=lambda _: NS(state="idle")),
+            data={}, bus=MagicMock(), states=NS(get=lambda _: NS(state="idle")), viewers=[],
+            listen=self.listen, watch=self.watch,
         )
         await app.async_setup_entry(self.hass, self.entry)
         self.bridge = self.hass.data[app.DOMAIN]
+        self.addCleanup(self.bridge.calls.shutdown)
         self.addCleanup(self.bridge.close)
         self.socket = self.enterContext(patch.object(transport, "socket"))
 
-    async def begin(self):
-        await app.start(self.hass, self.conn, {"id": 1, "type": "unifi_doorbell/start", "camera": "camera.entry"})
+    def listen(self, cb):
+        self.hass.viewers.append(cb)
+        return lambda: self.hass.viewers.remove(cb)
+
+    def watch(self, track, cb):
+        self.assertEqual(track.domains, {"event"})
+        self.press = cb
+        return NS(async_remove=MagicMock())
+
+    def ring_event(self, age=0, kind="ring"):
+        stamp = datetime.now(timezone.utc) - timedelta(seconds=age)
+        state = NS(entity_id=self.ring.entity_id, state=stamp.isoformat(),
+                   attributes={"event_type": kind, "event_id": "event-uuid"})
+        return NS(data={"new_state": state, "old_state": NS(state="unknown")})
+
+    async def begin(self, **kwargs):
+        await app.start(self.hass, self.conn, {"id": 1, "type": "unifi_doorbell/start",
+                                              "camera": "camera.entry", **kwargs})
         return self.bridge.token
 
     async def test_no_contact_from_status(self):
         app.status(self.hass, self.conn, {"id": 1, "type": "unifi_doorbell/status"})
-        self.conn.send_result.assert_called_once_with(1, {"ready": True, "camera": "camera.entry"})
+        self.conn.send_result.assert_called_once_with(1, {"ready": True, "camera": "camera.entry",
+            "version": app.VERSION, "call": self.bridge.calls.snapshot()})
         self.caller.assert_not_called()
         self.socket.socket.assert_not_called()
+
+    async def test_live_status_two_phones_and_tablet(self):
+        phone, tablet = connection(), connection()
+        clients = (self.conn, phone, tablet)
+        for client in clients:
+            app.subscribe(self.hass, client, {"id": 42})
+            client.send_result.assert_called_once_with(42)
+            self.assertEqual(client.send_event.call_args.args[1]["state"], "idle")
+        self.press(self.ring_event())
+        self.press(self.ring_event())
+        self.caller.assert_not_called()
+        token = await self.begin(source="phone")
+        await app.start(self.hass, phone, {"id": 4, "camera": "camera.entry", "source": "phone"})
+        phone.send_error.assert_called_once_with(4, "busy", unittest.mock.ANY)
+        for n in range(2):
+            app.send(self.hass, self.conn, {"id": 2+n, "session": token, "frames": [SILENCE]})
+        app.stop(self.hass, self.conn, {"id": 5, "session": token})
+        for client in clients:
+            snapshots = [c.args[1] for c in client.send_event.call_args_list]
+            self.assertEqual([s["state"] for s in snapshots],
+                             ["idle", "ringing", "connecting", "active", "ended"])
+            self.assertEqual(snapshots[-1]["history"][0]["name"], "Alex")
+            self.assertEqual(snapshots[-2]["source"], "phone")
+            self.assertNotIn(token, repr(snapshots))
+            self.assertNotIn("Example", repr(snapshots))
+            self.assertNotIn("event-uuid", repr(snapshots))
+        phone.subscriptions.pop(42)()
+        tablet.user.permissions.check_entity.return_value = False
+        await self.begin(source="tablet")
+        self.assertEqual(phone.send_event.call_count, 5)
+        self.assertEqual(tablet.send_event.call_count, 5)
+        self.assertIsNone(self.conn.send_event.call_args.args[1]["name"])
+        self.assertEqual(self.conn.send_event.call_args.args[1]["source"], "tablet")
+
+    async def test_only_new_rings_from_same_protect_doorbell(self):
+        for key, value in (("device_id", "other"), ("config_entry_id", "other"),
+                           ("platform", "other"), ("disabled", True)):
+            with patch.object(self.ring, key, value):
+                self.press(self.ring_event())
+        self.press(self.ring_event(age=100))
+        self.press(self.ring_event(kind="motion"))
+        restored = self.ring_event()
+        restored.data["old_state"] = None
+        self.press(restored)
+        same = self.ring_event()
+        same.data["old_state"] = same.data["new_state"]
+        self.press(same)
+        self.assertEqual(self.bridge.calls.snapshot()["state"], "idle")
+        self.press(self.ring_event())
+        self.caller.side_effect = RuntimeError
+        self.assertIsNone(await self.begin())
+        self.assertEqual(self.bridge.calls.snapshot()["state"], "ringing")
+        self.assertFalse(self.bridge.calls.snapshot()["history"])
+
+    async def test_no_privileged_data_or_stale_connection(self):
+        denied = connection()
+        denied.user.permissions.check_entity.return_value = False
+        app.subscribe(self.hass, denied, {"id": 9})
+        denied.send_error.assert_called_once_with(9, "unauthorized", unittest.mock.ANY)
+        self.assertFalse(denied.subscriptions)
+        self.conn.user.name = "example@example.org"
+        token = await self.begin()
+        self.assertIsNone(self.bridge.calls.snapshot()["name"])
+        app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
+        self.conn.subscriptions.popitem()[1]()
+        observer = connection()
+        app.subscribe(self.hass, observer, {"id": 1})
+        self.assertEqual(observer.send_event.call_args.args[1]["state"], "ended")
+        await app.async_unload_entry(self.hass, self.entry)
+        await app.async_setup_entry(self.hass, self.entry)
+        self.assertEqual(observer.send_event.call_args.args[1]["state"], "idle")
+        self.assertFalse(observer.send_event.call_args.args[1]["history"])
+        denied.send_event.assert_not_called()
 
     async def test_wrong_device_or_permissions(self):
         self.device.model = "G4 Instant"
@@ -186,7 +288,8 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.conn.send_error.assert_called_once_with(1, "camera_changed", unittest.mock.ANY)
         self.caller.assert_not_called()
         app.status(self.hass, self.conn, {"id": 2, "type": "unifi_doorbell/status"})
-        self.conn.send_result.assert_called_once_with(2, {"ready": True, "camera": "camera.renamed"})
+        self.conn.send_result.assert_called_once_with(2, {"ready": True, "camera": "camera.renamed",
+            "version": app.VERSION, "call": self.bridge.calls.snapshot()})
 
     async def test_speaker_pairing(self):
         for field, value in (("disabled", True), ("device_id", "other"),
@@ -226,7 +329,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(url, "/unifi_doorbell")
         self.assertFalse(cache)
         self.assertTrue((Path(path) / "unifi-doorbell.js").is_file())
-        self.assertEqual(app.ws.async_register_command.call_count, 4)
+        self.assertEqual(app.ws.async_register_command.call_count, 5)
         app.frontend.add_extra_js_url.assert_called_with(self.hass, app.CARD_URL)
         await app.async_unload_entry(self.hass, self.entry)
         app.frontend.remove_extra_js_url.assert_called_with(self.hass, app.CARD_URL)

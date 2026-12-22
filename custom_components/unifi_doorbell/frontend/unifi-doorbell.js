@@ -27,7 +27,7 @@ article{display:grid;grid-template-columns:minmax(0,1.95fr) minmax(255px,1fr);ga
 section{min-width:0}
 aside{display:grid;gap:12px}
 .box{padding:clamp(14px,1.55vw,24px);background:var(--ink);border:1px solid var(--line);border-radius:18px}
-.feed{position:relative;background:#060b12;border-radius:18px;overflow:hidden;display:grid;place-items:center;aspect-ratio:4/3;max-height:calc(100dvh - 255px);width:100%;min-height:220px}
+.feed{position:relative;background:#060b12;border-radius:18px;overflow:hidden;display:grid;place-items:center;aspect-ratio:4/3;max-height:calc(100dvh - 310px);width:100%;min-height:220px}
 video{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
 .tag{position:absolute;top:12px;left:12px;background:#07101bd9;border-radius:26px;padding:6px 12px;display:flex;gap:8px;align-items:center;color:#e3edf6;font-size:.87em}
 #dot{background:#f1ad6e;width:9px;height:9px;border-radius:50%}
@@ -59,7 +59,17 @@ ha-icon{--mdc-icon-size:24px;flex-shrink:0}
 #info.error{color:#ffb6ac}
 #support{display:block}
 #micstate{margin:8px 0;font-size:1.04em}
-#notice{background:#244439;color:#a6f1d8;padding:9px 14px;border-radius:10px;margin-bottom:10px}
+#notice{display:flex;align-items:center;gap:10px;background:var(--ink);color:#c3d5e7;padding:9px 14px;border-radius:12px;margin-bottom:12px}
+#notice[data-state=active]{background:#194537;color:#a6f1d8}
+#notice[data-state=ringing],#notice[data-state=connecting]{background:#41311e;color:#ffda99}
+#notice[data-state=missed]{background:#46292d;color:#ffc2bb}
+#callState,#history li span{overflow-wrap:anywhere}
+#callTime,#history time{flex:none;font-size:.88em;font-variant-numeric:tabular-nums;margin-left:auto}
+#history{padding-block:0}
+#history summary{padding:13px 0;cursor:pointer}
+#history ul{margin:0;padding:0}
+#history li{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line);padding:10px 0;font-size:.92em}
+#history time{color:var(--shade)}
 @media(max-width:720px){article{grid-template-columns:1fr}
 .feed{min-height:180px;max-height:43dvh}
 header{margin-bottom:10px}
@@ -74,7 +84,7 @@ header{margin-bottom:8px}
 #state{margin:3px 0 8px}
 button{min-height:47px}
 aside{gap:8px}
-.feed{max-height:calc(100dvh - 225px)}
+.feed{max-height:calc(100dvh - 275px)}
 }
 </style>
 <main>
@@ -82,7 +92,9 @@ aside{gap:8px}
   <h1 data-label="title"></h1>
   <button id="back" hidden><ha-icon icon="mdi:arrow-left"></ha-icon><span data-label="back"></span></button>
 </header>
-<div id="notice" role="status" data-label="ring" hidden></div>
+<div id="notice" role="status" aria-atomic="true" hidden>
+  <ha-icon id="callIcon"></ha-icon><strong id="callState"></strong><span id="callTime"></span>
+</div>
 <article>
   <section>
     <div class="feed">
@@ -118,6 +130,10 @@ aside{gap:8px}
       <small id="support"></small>
       <button id="test" disabled><ha-icon></ha-icon><span></span></button>
     </div>
+    <details id="history" class="box" hidden>
+      <summary data-label="history"></summary>
+      <ul id="recent"></ul>
+    </details>
   </aside>
 </article>
 </main>`;
@@ -127,6 +143,19 @@ aside{gap:8px}
     title: ["Video doorbell", "Wideodomofon"],
     back: ["Back", "Wróć"],
     ring: ["Someone rang the doorbell", "Ktoś nacisnął dzwonek"],
+    idle: ["No active call", "Brak aktywnej rozmowy"],
+    tablet: ["Tablet", "Tablet"],
+    phone: ["Phone", "Telefon"],
+    browser: ["Browser", "Przeglądarka"],
+    reserving: ["Someone is connecting…", "Ktoś się łączy…"],
+    activeCall: ["On the call", "Rozmawia"],
+    anonymousCall: ["Call in progress", "Rozmowa w toku"],
+    answered: ["Answered", "Odebrano"],
+    tabletActive: ["Call in progress on the tablet", "Rozmowa na tablecie"],
+    tabletAnswered: ["Answered on the tablet", "Odebrano na tablecie"],
+    missed: ["Unanswered in HA", "Nieodebrane w HA"],
+    inUse: ["In use", "Zajęte"],
+    history: ["Recent calls in HA", "Ostatnie połączenia w HA"],
     retry: ["Reconnect", "Ponów połączenie"],
     listen: ["Listen", "Odsłuch"],
     mute: ["Mute", "Wycisz odsłuch"],
@@ -211,7 +240,7 @@ aside{gap:8px}
       this.el("#confirm").onclick = event => this.openGate(event);
     }
 
-    setConfig({ gate, ring, back_path, camera }) {
+    setConfig({ gate, ring, back_path, camera, source }) {
       if (camera !== undefined) throw new Error("Select the camera in the UniFi Doorbell integration.");
       if (gate != null && (typeof gate !== "string" || !/^cover\.[a-z0-9_]+$/.test(gate))) {
         throw new Error("gate must be a cover entity ID.");
@@ -222,7 +251,10 @@ aside{gap:8px}
       if (back_path != null && (typeof back_path !== "string" || !/^\/(?!\/)[^\s\\\x00-\x1f]*$/.test(back_path))) {
         throw new Error("back_path must be a local path starting with /.");
       }
-      this.config = { gate, ring, back_path };
+      if (source != null && !["tablet", "phone", "browser"].includes(source)) {
+        throw new Error("source must be tablet, phone or browser.");
+      }
+      this.config = { gate, ring, back_path, source };
       this.el("#gate").hidden = !gate;
       this.el("#back").hidden = !back_path;
       this.resetGate("");
@@ -241,6 +273,7 @@ aside{gap:8px}
         for (const node of this.shadowRoot.querySelectorAll("[data-label]")) {
           node.textContent = this.t(node.dataset.label);
         }
+        this.renderCalls();
         this.buttons();
       }
       this.updateGate();
@@ -276,9 +309,112 @@ aside{gap:8px}
       this.ring = last;
       clearTimeout(this.ringTimer);
       const left = Date.parse(last) + 30000 - Date.now();
-      this.el("#notice").hidden = !(left > 0 && left <= 30000);
-      if (!this.el("#notice").hidden) {
-        this.ringTimer = setTimeout(() => this.el("#notice").hidden = true, left);
+      if (left > 0 && left <= 30000) {
+        this.ringTimer = setTimeout(() => this.renderCalls(), left);
+      }
+      this.renderCalls();
+    }
+
+    callSource() {
+      if (this.config.source) return this.config.source;
+      const ua = navigator.userAgent || "";
+      if (window.fully || /Fully|SM-X20[05]|iPad|Tablet/i.test(ua) ||
+          (/Android/i.test(ua) && !/Mobile/i.test(ua)) ||
+          (/Macintosh/i.test(ua) && navigator.maxTouchPoints > 1)) return "tablet";
+      return /Mobile|iPhone|Android/i.test(ua) ? "phone" : "browser";
+    }
+
+    get occupied() {
+      return this.call?.state === "active" || this.call?.state === "connecting";
+    }
+
+    callText(call) {
+      if (call.state === "ringing") return this.t("ring");
+      if (call.state === "connecting") return this.t("reserving");
+      if (call.state === "missed") return this.t("missed");
+      if (call.state === "idle") return this.t("idle");
+      const active = call.state === "active";
+      if (call.source === "tablet") return this.t(active ? "tabletActive" : "tabletAnswered");
+      if (active && !call.name) return this.t("anonymousCall");
+      const label = this.t(active ? "activeCall" : "answered");
+      return call.name ? label + " · " + call.name : label;
+    }
+
+    callTime(call) {
+      if (call.state === "idle") return this.t(this.callSource());
+      const stamp = call.answered_at ?? call.ring_at ?? call.ended_at;
+      if (stamp == null) return "";
+      const recent = call.state === "ended" || call.state === "missed";
+      return new Intl.DateTimeFormat(this.language ? "pl-PL" : "en-US", {
+        ...(recent && { day: "numeric", month: "short" }), hour: "2-digit", minute: "2-digit",
+      }).format(stamp * 1000);
+    }
+
+    renderCalls() {
+      // The configured event remains a fallback. A delayed ring must not
+      // replace an answer, even if the answer came just a few seconds ago.
+      let call = this.call;
+      const ring = Date.parse(this.ring);
+      const age = Date.now() - ring;
+      const last = Math.max(call?.ring_at || 0, call?.answered_at || 0, call?.ended_at || 0);
+      if (!this.occupied && age >= 0 && age < 30000 && (!last || ring > last * 1000)) {
+        call = { state: "ringing", ring_at: ring / 1000 };
+      }
+      const notice = this.el("#notice");
+      notice.hidden = !call;
+      if (call) {
+        const icon = {
+          idle: "phone-outline", ringing: "bell-ring", connecting: "phone-forward",
+          active: "phone-in-talk", ended: "phone-incoming", missed: "phone-missed",
+        }[call.state];
+        notice.setAttribute("data-state", call.state);
+        this.el("#callIcon").setAttribute("icon", "mdi:" + icon);
+      }
+      this.txt("callState", call ? this.callText(call) : "");
+      this.txt("callTime", call ? this.callTime(call) : "");
+      const recent = this.call?.history || [];
+      this.el("#history").hidden = !recent.length;
+      this.el("#recent").replaceChildren(...recent.map(item => {
+        const row = document.createElement("li");
+        const label = document.createElement("span");
+        const time = document.createElement("time");
+        label.textContent = this.callText(item);
+        time.textContent = this.callTime(item);
+        row.append(label, time);
+        return row;
+      }));
+    }
+
+    setCall(call) {
+      this.call = call;
+      // Another screen may have answered during the local permission prompt.
+      // Once /start was sent, rely on its ownership check (we may be the owner).
+      if (this.occupied && this.mic && !this.mic.test && !this.mic.requested) {
+        this.stopMic(this.t("busy"), true);
+      }
+      this.renderCalls();
+      this.buttons();
+    }
+
+    async watchCalls(run) {
+      const current = () => this.run === run;
+      try {
+        const unsub = await this.h.connection.subscribeMessage(call => {
+          if (current()) this.setCall(call);
+        }, { type: "unifi_doorbell/subscribe" });
+        if (current()) run.unsubscribe = unsub;
+        else await unsub();
+      } catch {
+        // Fall back to the same authenticated read if subscriptions fail.
+        const poll = async () => {
+          if (!current()) return;
+          let status;
+          try { status = await this.rpc("status"); } catch {}
+          if (!current()) return;
+          this.setCall(status?.camera === run.camera ? status.call : null);
+          run.callTimer = setTimeout(poll, 3000);
+        };
+        if (current()) run.callTimer = setTimeout(poll, 3000);
       }
     }
 
@@ -344,12 +480,15 @@ aside{gap:8px}
     }
 
     leave() {
+      const run = this.run;
       this.run = null;
+      clearTimeout(run?.callTimer);
+      if (run?.unsubscribe) Promise.resolve(run.unsubscribe()).catch(() => {});
       this.stopMic();
       this.closeStream();
       this.resetGate("");
       this.ready = this.capable = false;
-      this.buttons();
+      this.setCall(null);
     }
 
     async connect(run) {
@@ -368,6 +507,10 @@ aside{gap:8px}
       }
       if (this.run !== run) return;
       run.camera = status.camera;
+      if (status.call) {
+        this.setCall(status.call);
+        this.watchCalls(run);
+      }
       this.receive(run);
       let supported = false;
       try {
@@ -546,9 +689,10 @@ aside{gap:8px}
       };
       button("listen", this.video.muted ? "listen" : "mute", this.video.muted ? "volume-high" : "volume-off", !audio);
       this.el("#listen").classList.toggle("active", !this.video.muted);
-      button("call", talking ? "end" : "talk", talking ? "phone-hangup" : "phone",
-        !talking && (!audio || !this.rx?.live || !this.ready || testing));
+      button("call", talking ? "end" : this.occupied ? "inUse" : "talk", talking ? "phone-hangup" : "phone",
+        !talking && (this.occupied || !audio || !this.rx?.live || !this.ready || testing));
       this.el("#call").classList.toggle("end", talking);
+      if (this.ready) this.txt("support", this.t(this.occupied && !talking ? "busy" : "ready"));
       button("test", testing ? "stopTest" : "test", "waveform", talking || !this.capable);
     }
 
@@ -558,7 +702,7 @@ aside{gap:8px}
 
     async startMic(test) {
       if (this.mic || document.hidden || !this.capable ||
-          (!test && (!this.ready || !this.rx?.live || !this.run?.camera))) return;
+          (!test && (this.occupied || !this.ready || !this.rx?.live || !this.run?.camera))) return;
       const m = this.mic = { test, max: 0, encoded: 0, sent: 0, inflight: 0, frames: [], clock: 0 };
       const current = () => m === this.mic;
       const error = key => { if (current()) this.stopMic(this.t(key), true); };
@@ -580,7 +724,8 @@ aside{gap:8px}
         if (ctx.sampleRate !== 48000) throw new Error("sample_rate");
         if (!test) {
           // The server compares this camera to its own configuration before starting.
-          const res = await this.rpc("start", { camera: this.run.camera });
+          m.requested = true;
+          const res = await this.rpc("start", { camera: this.run.camera, source: this.callSource() });
           if (!res.session) throw new Error("no_session");
           if (!current()) { this.rpc("stop", { session: res.session }).catch(() => {}); return; }
           m.session = res.session;
