@@ -66,12 +66,12 @@ class CallTests(unittest.TestCase):
         self.log.close()
         timer.cancel.assert_not_called()
         self.assertEqual(self.events[-1], self.events[0])
-        self.log.reserve("Shared account", "tablet")
+        self.log.reserve("Hall", "tablet")
         self.log.answered()
         timer.cancel.assert_called_once()
         self.log.close()
         self.assertEqual(self.events[-1]["source"], "tablet")
-        self.assertNotIn("Shared account", str(self.events))
+        self.assertEqual(self.events[-1]["history"][0]["name"], "Hall")
         self.assertEqual(len(self.events[-1]["history"]), 1)
 
     def test_timeout_during_setup(self):

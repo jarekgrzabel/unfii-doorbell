@@ -228,6 +228,27 @@ test("start reports only the display type, including Fully, tablets and phones",
   }
 });
 
+test("the HA account takes precedence over the tablet label, including idle and history", () => {
+  const { card, elem, context } = setup({});
+  context.fully = true;
+  card.hass = { ...card.h, user: { name: "  Alex Example " } };
+  card.setCall({ state: "idle" });
+  assert.equal(elem("#callTime").textContent, "Alex · Tablet");
+  card.hass = { ...card.h, user: { name: "private@example.invalid" } };
+  assert.equal(elem("#callTime").textContent, "Tablet");
+  card.hass = { ...card.h, user: { name: "Tablet" } };
+  assert.equal(elem("#callTime").textContent, "Tablet");
+  const call = { state: "active", name: "Sam", source: "tablet" };
+  card.setCall(call);
+  assert.equal(elem("#callState").textContent, "On the call · Sam");
+  const ended = { ...call, state: "ended" };
+  card.setCall({ ...ended, history: [ended] });
+  assert.equal(elem("#callState").textContent, "Answered · Sam");
+  assert.equal(elem("#recent").children[0].children[0].textContent, "Answered · Sam");
+  card.setCall({ ...ended, name: "private@example.invalid" });
+  assert.equal(elem("#callState").textContent, "Answered on the tablet");
+});
+
 test("live status is shared, with history, localized labels and independent listening and gate controls", async () => {
   const { card, elem, requests, services, audio, stream, advance } = setup({ gate, ring: "event.button" });
   let update, unsubscribed = 0;
@@ -255,7 +276,7 @@ test("live status is shared, with history, localized labels and independent list
   assert.equal(elem("#call").disabled, true);
   const session = { name: "Alex", source: "phone", ring_at: 4, answered_at: 5 };
   update({ state: "active", ...session, name: null });
-  assert.equal(elem("#callState").textContent, "Rozmowa w toku");
+  assert.equal(elem("#callState").textContent, "Rozmowa w toku · Telefon");
   update({ state: "active", ...session });
   assert.equal(elem("#callState").textContent, "Rozmawia · Alex");
   assert.equal(elem("#call").disabled, true);
@@ -275,6 +296,8 @@ test("live status is shared, with history, localized labels and independent list
   assert.ok(elem("#callTime").textContent);
   assert.equal(elem("#call").disabled, false);
   update({ ...ended, source: "tablet" });
+  assert.equal(elem("#callState").textContent, "Odebrano · Alex");
+  update({ ...ended, name: null, source: "tablet" });
   assert.equal(elem("#callState").textContent, "Odebrano na tablecie");
   card.leave();
   update({ state: "active", ...session });

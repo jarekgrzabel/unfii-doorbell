@@ -73,7 +73,8 @@ class CallLog:
         """Mark setup in progress without recording an answer."""
         if self._source is not None:
             return
-        self._name = None if source == "tablet" else name
+        # The device type is just a display hint. Identity always comes from HA.
+        self._name = name
         self._source = source
         self._on_change()
 

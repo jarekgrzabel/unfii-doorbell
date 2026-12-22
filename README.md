@@ -6,14 +6,14 @@
 
 Answer a **UniFi Protect G4 Doorbell Pro PoE** from a Home Assistant dashboard. See the visitor, check who answered, talk both ways and optionally open a gate without leaving the call. The integration includes a dashboard card in English and Polish. The microphone stays off until you tap **Talk** or **Test microphone**.
 
-**Upgrading to 0.2.0** — Download the update in HACS, restart Home Assistant Core and reload the dashboard on each phone and tablet. Keep your existing integration and card settings.
+**Upgrading to 0.2.1** — Download the update in HACS, restart Home Assistant Core and reload the dashboard on each phone and tablet. Keep your existing integration and card settings.
 
 ## Who answered?
 
 Open the same card on each device. Home Assistant pushes live call updates over its authenticated WebSocket to users with doorbell access. Open **Recent calls in HA** to see the last ten completed or missed calls. HA keeps this history in memory until you reload the integration or restart HA.
 
-- **Phone or browser** — The integration uses the first name from the signed-in HA account. Use a separate account for each person. Two phones sharing an account show the same name.
-- **Shared tablet** — The card detects tablets automatically and displays **Answered on the tablet** because anyone in the household could be using it.
+- **Who answers** — On phones, tablets and browsers, HA uses the first name from the signed-in account. When idle, the card shows that name next to the device type when available. Use a separate HA account for each person. Devices sharing an account show the same name.
+- **Shared tablet** — For a neutral label, create a dedicated HA user named **Tablet**, give it camera read and speaker control permissions and sign in with that account on the tablet. The integration does not create accounts. If you use your personal account, everyone sees your name whenever someone answers on that tablet.
 - **Answered** — A call counts as answered once HA sends the first audio packets to the doorbell. Watching video, listening or testing the microphone leaves the call available to others. Only one person can talk at a time.
 - **Unanswered in HA** — Enable the UniFi Protect ring event entity on the same doorbell for automatic ring detection. After 45 seconds without an answer through this integration, the call is marked as missed in HA. Calls answered in the Protect app are invisible to this integration.
 
@@ -53,7 +53,7 @@ back_path: /lovelace/overview
 | `gate` | Adds a two-step **Open gate** button for a closed cover that supports opening. **Open now** sends a real `cover.open_cover` command as the signed-in user. Confirmation expires after ten seconds. |
 | `ring` | Provides a fallback banner for up to 30 seconds after the selected doorbell event. Shared call status takes priority. Choose a ring-only event entity. |
 | `back_path` | Adds a **Back** button that ends audio and returns to a local HA path. |
-| `source` | Overrides automatic device detection with `tablet`, `phone` or `browser`. Use e.g. `source: tablet` only on a dedicated tablet view. Omit this setting on a view shared with phones. |
+| `source` | Overrides the detected device type with `tablet`, `phone` or `browser`. This type identifies the answering device only when HA has no usable account name. Omit it on a shared view. |
 
 Answering a call leaves the gate untouched. The integration sends no push notifications and preserves your existing automations. Waking a tablet or opening the view on a ring requires a separate automation.
 
@@ -62,7 +62,7 @@ Answering a call leaves the gate untouched. The integration sends no push notifi
 1. Check that the live indicator shows a frame rate and **audio**. Tap **Listen** to hear the visitor.
 2. Tap **Test microphone** and speak. This five-second test stays on your device.
 3. Have someone ring the bell. Tap **Talk** on one phone and check speech with the visitor. The other phone and tablet should show who answered. A rising frame count means HA sent packets. Only the person at the door can confirm audibility.
-4. To check the gate UI without moving it, choose **Open gate → Cancel**. Tap **End call** and check the history on another device. Repeat from the tablet to verify the **Answered on the tablet** label.
+4. To check the gate UI without moving it, choose **Open gate → Cancel**. Tap **End call** and check the history on another device. Repeat from the tablet and verify that both phones show the name of the account signed in on the tablet.
 
 ## Privacy and troubleshooting
 

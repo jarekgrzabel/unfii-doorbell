@@ -65,6 +65,7 @@ ha-icon{--mdc-icon-size:24px;flex-shrink:0}
 #notice[data-state=missed]{background:#46292d;color:#ffc2bb}
 #callState,#history li span{overflow-wrap:anywhere}
 #callTime,#history time{flex:none;font-size:.88em;font-variant-numeric:tabular-nums;margin-left:auto}
+#notice[data-state=idle] #callTime{max-width:52%;overflow-wrap:anywhere;text-align:right}
 #history{padding-block:0}
 #history summary{padding:13px 0;cursor:pointer}
 #history ul{margin:0;padding:0}
@@ -214,6 +215,12 @@ aside{gap:8px}
     ended: ["Call ended. ", "Rozmowa zakończona. "],
   };
 
+  function shortName(name) {
+    const first = name?.trim().split(/\s+/, 1)[0];
+    if (!first || first.includes("@")) return "";
+    return [...first.replace(/\p{C}/gu, "")].slice(0, 32).join("");
+  }
+
   class UniFiDoorbell extends HTMLElement {
     constructor() {
       super();
@@ -255,6 +262,7 @@ aside{gap:8px}
         throw new Error("source must be tablet, phone or browser.");
       }
       this.config = { gate, ring, back_path, source };
+      if (this.call?.state === "idle") this.renderCalls();
       this.el("#gate").hidden = !gate;
       this.el("#back").hidden = !back_path;
       this.resetGate("");
@@ -266,6 +274,7 @@ aside{gap:8px}
     getCardSize() { return 9; }
 
     set hass(hass) {
+      const userChanged = this.h?.user?.name !== hass.user?.name;
       this.h = hass;
       const language = /^pl(?:-|$)/i.test(hass.locale?.language || hass.language) ? 1 : 0;
       if (language !== this.language) {
@@ -275,7 +284,7 @@ aside{gap:8px}
         }
         this.renderCalls();
         this.buttons();
-      }
+      } else if (userChanged && this.call?.state === "idle") this.renderCalls();
       this.updateGate();
       this.updateRing();
       if (hass.connected === false) { this.leave(); return; }
@@ -334,14 +343,19 @@ aside{gap:8px}
       if (call.state === "missed") return this.t("missed");
       if (call.state === "idle") return this.t("idle");
       const active = call.state === "active";
+      const name = shortName(call.name);
+      if (name) return this.t(active ? "activeCall" : "answered") + " · " + name;
       if (call.source === "tablet") return this.t(active ? "tabletActive" : "tabletAnswered");
-      if (active && !call.name) return this.t("anonymousCall");
-      const label = this.t(active ? "activeCall" : "answered");
-      return call.name ? label + " · " + call.name : label;
+      const label = this.t(active ? "anonymousCall" : "answered");
+      return ["phone", "browser"].includes(call.source) ? label + " · " + this.t(call.source) : label;
     }
 
     callTime(call) {
-      if (call.state === "idle") return this.t(this.callSource());
+      if (call.state === "idle") {
+        const name = shortName(this.h?.user?.name);
+        const device = this.t(this.callSource());
+        return name && name !== device ? name + " · " + device : device;
+      }
       const stamp = call.answered_at ?? call.ring_at ?? call.ended_at;
       if (stamp == null) return "";
       const recent = call.state === "ended" || call.state === "missed";

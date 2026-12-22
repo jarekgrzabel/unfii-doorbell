@@ -144,8 +144,21 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         await self.begin(source="tablet")
         self.assertEqual(phone.send_event.call_count, 5)
         self.assertEqual(tablet.send_event.call_count, 5)
-        self.assertIsNone(self.conn.send_event.call_args.args[1]["name"])
+        self.assertEqual(self.conn.send_event.call_args.args[1]["name"], "Alex")
         self.assertEqual(self.conn.send_event.call_args.args[1]["source"], "tablet")
+
+    async def test_identity_follows_the_signed_in_account_on_any_device(self):
+        for account, device in [("Alex Example", "phone"), ("Ada Example", "phone"),
+                                ("Alex Example", "tablet"), ("Hall", "tablet")]:
+            self.conn.user.name = account
+            token = await self.begin(source=device)
+            app.send(self.hass, self.conn, {"id": 2, "session": token, "frames": [SILENCE]})
+            state = self.bridge.calls.snapshot()
+            self.assertEqual(state["name"], account.split()[0])
+            self.assertEqual(state["source"], device)
+            app.stop(self.hass, self.conn, {"id": 3, "session": token})
+        history = self.bridge.calls.snapshot()["history"]
+        self.assertEqual([row["name"] for row in history], ["Hall", "Alex", "Ada", "Alex"])
 
     async def test_only_new_rings_from_same_protect_doorbell(self):
         for key, value in (("device_id", "other"), ("config_entry_id", "other"),
