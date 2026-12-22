@@ -3,13 +3,16 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
 const fs = require("node:fs");
-const source = fs.readFileSync(require.resolve("../custom_components/unifi_doorbell/frontend/unifi-doorbell.js"), "utf8");
+const source = fs.readFileSync(require.resolve("../custom_components/unifi_doorbell/frontend/unifi-doorbell-live.js"), "utf8");
+const legacyTag = "unifi-doorbell";
+const liveTag = "unifi-doorbell-live";
 const gate = "cover.example_gate";
 const camera = "camera.test_doorbell";
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(config = { gate }) {
-  let Card, now = 0;
+function setup(config = { gate }, previous) {
+  let now = 0;
+  const definitions = new Map(previous ? [[legacyTag, previous]] : []);
   const services = [], requests = [], nodes = {}, timers = [];
   const elem = selector => nodes[selector] ??= {
     disabled: false, hidden: ["#notice", "#gate", "#back"].includes(selector), muted: true,
@@ -36,7 +39,15 @@ function setup(config = { gate }) {
     }
   }
   const context = {
-    customElements: { get() {}, define(tag, k) { assert.equal(tag, "unifi-doorbell"); Card = k; } },
+    customCards: previous ? [{ type: legacyTag, name: "UniFi Doorbell" }] : [],
+    customElements: {
+      get: tag => definitions.get(tag),
+      define(tag, ctor) {
+        assert.ok(!definitions.has(tag), "duplicate element name");
+        assert.ok(!Array.from(definitions.values()).includes(ctor), "duplicate element constructor");
+        definitions.set(tag, ctor);
+      },
+    },
     HTMLElement: class {
       attachShadow() { return this.shadowRoot = { querySelector: elem, querySelectorAll: () => labels }; }
     },
@@ -64,6 +75,7 @@ function setup(config = { gate }) {
   };
   context.window = context;
   vm.runInNewContext(source, context);
+  const Card = context.customElements.get(liveTag);
   const card = new Card();
   card.setConfig(config);
   card.hass = {
@@ -89,6 +101,32 @@ function setup(config = { gate }) {
   }
   return { card, audio, services, requests, nodes, labels, elem, advance, context, stream };
 }
+
+test("a cached legacy element cannot block live status or duplicate the card picker entry", () => {
+  class PreviousDoorbell {}
+  const { card, context, elem } = setup({}, PreviousDoorbell);
+  assert.equal(context.customElements.get(legacyTag), PreviousDoorbell);
+  card.setCall({ state: "ended", name: "Alex" });
+  assert.equal(elem("#callState").textContent, "No active call");
+  vm.runInNewContext(source, context);
+  assert.equal(context.customElements.get(liveTag), card.constructor);
+  assert.equal(context.customElements.get(legacyTag), PreviousDoorbell);
+  assert.deepEqual(context.customCards.map(c => c.type), [liveTag]);
+});
+
+test("both tag names work after a fresh load, including repeated module execution", () => {
+  const { card, context, elem } = setup({});
+  const LegacyCard = context.customElements.get(legacyTag);
+  const legacy = new LegacyCard();
+  assert.ok(legacy instanceof card.constructor);
+  legacy.setConfig({});
+  legacy.setCall({ state: "active", name: "Alex" });
+  assert.equal(elem("#callState").textContent, "Talking now · Alex");
+  vm.runInNewContext(source, context);
+  assert.equal(context.customElements.get(legacyTag), LegacyCard);
+  assert.equal(context.customElements.get(liveTag), card.constructor);
+  assert.deepEqual(context.customCards.map(c => c.type), [liveTag]);
+});
 
 test("all controls are optional and config cannot substitute an arbitrary camera or URL", () => {
   const { card, services, elem } = setup({});

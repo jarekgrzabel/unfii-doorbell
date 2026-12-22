@@ -351,10 +351,10 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         url, path, cache = paths[0]
         self.assertEqual(url, "/unifi_doorbell")
         self.assertFalse(cache)
-        self.assertTrue((Path(path) / "unifi-doorbell.js").is_file())
+        self.assertTrue((Path(path) / "unifi-doorbell-live.js").is_file())
         self.assertEqual(app.ws.async_register_command.call_count, 5)
         old_url = self.bridge.card_url
-        self.assertRegex(old_url, r"^/unifi_doorbell/unifi-doorbell\.js\?v=[0-9a-f]{16}$")
+        self.assertRegex(old_url, r"^/unifi_doorbell/unifi-doorbell-live\.js\?v=[0-9a-f]{16}$")
         app.frontend.add_extra_js_url.assert_called_with(self.hass, old_url)
         with patch.object(Path, "read_bytes", return_value=b"changed card"):
             await app.async_unload_entry(self.hass, self.entry)

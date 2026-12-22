@@ -4,9 +4,9 @@
 
 Karta do rozmowy z gościem przy **G4 Doorbell Pro PoE**. W jednym widoku widzisz obraz z kamery, sprawdzasz, kto rozmawia, rozmawiasz z gościem i opcjonalnie otwierasz bramę. Możesz używać karty w Fully Kiosk Browser bez przełączania aplikacji.
 
-**Aktualizacja z 0.2.0 lub 0.2.1** — Pobierz 0.2.2 w HACS i odśwież całą stronę HA na każdym urządzeniu. Nowa karta działa również z poprzednim modułem i od razu ukrywa historię. Do najbliższego restartu Core poprzedni moduł nadal trzyma w pamięci 10 ostatnich połączeń, a HACS może sygnalizować oczekujący restart. Po restarcie HA wczyta nowy kod Pythona bez historii. Przy aktualizacji z 0.1.x restart jest potrzebny do uruchomienia wspólnego statusu.
+**Aktualizacja do 0.2.3** — Pobierz aktualizację w HACS. Przy przejściu z wersji 0.2.x odśwież całą stronę HA na każdym urządzeniu. Jeśli aplikacja nadal pokazuje historię, skorzystaj z instrukcji poniżej. Najbliższy restart Core wczyta nowy kod Pythona. Do tego czasu moduł 0.2.0 lub 0.2.1 może nadal przechowywać w pamięci dziesięć ostatnich połączeń. Przy aktualizacji z 0.1.x restart jest potrzebny do uruchomienia wspólnego statusu.
 
-**Późniejsze zmiany samej karty** — Gdy Core działa już z modułem 0.2.2, po pobraniu zgodnej aktualizacji interfejsu możesz przeładować samą integrację UniFi Doorbell w **Ustawienia → Urządzenia i usługi**, a następnie odświeżyć strony HA. Integracja przy przeładowaniu sprawdza zawartość pliku karty. Zrób to poza rozmową, ponieważ przeładowanie ją zakończy. Zmiany kodu Pythona wymagają restartu Core.
+**Późniejsze zmiany samej karty** — Gdy Core działa już z modułem 0.2.3, po pobraniu zgodnej aktualizacji interfejsu możesz przeładować samą integrację UniFi Doorbell w **Ustawienia → Urządzenia i usługi**, a następnie odświeżyć strony HA. Integracja przy przeładowaniu sprawdza zawartość pliku karty. Zrób to poza rozmową, ponieważ przeładowanie ją zakończy. Zmiany kodu Pythona wymagają restartu Core.
 
 ## Stan rozmowy na żywo
 
@@ -34,8 +34,10 @@ Każdy domownik powinien mieć osobne konto HA. Dla wspólnego tabletu możesz u
 4. Odśwież przeglądarkę lub Fully. Karta ładuje się automatycznie. W edycji dashboardu wybierz kartę ręczną, najlepiej w widoku typu **Panel**, i wklej poniższy kod.
 
 ```yaml
-type: custom:unifi-doorbell
+type: custom:unifi-doorbell-live
 ```
+
+Dotychczasowy typ `custom:unifi-doorbell` nadal działa. Jeśli aplikacja zapamiętała starszą wersję karty, dodaj w zasobach dashboardu moduł JavaScript `/unifi_doorbell/unifi-doorbell-live.js?v=0.2.3` i zmień typ karty na `custom:unifi-doorbell-live`. Odśwież stronę HA na każdym urządzeniu. Gdy zacznie działać nowy moduł serwerowy, kartę załaduje automatycznie i dodatkowy zasób będzie można usunąć.
 
 Przy instalacji ręcznej skopiuj katalog `custom_components/unifi_doorbell` do folderu `custom_components/` w konfiguracji HA i kontynuuj od restartu w kroku 2.
 
@@ -44,13 +46,13 @@ Przy instalacji ręcznej skopiuj katalog `custom_components/unifi_doorbell` do f
 Wszystkie opcje są niezależne. Podstaw własne identyfikatory encji i adres widoku. Usuń niepotrzebne wiersze.
 
 ```yaml
-type: custom:unifi-doorbell
+type: custom:unifi-doorbell-live
 gate: cover.example_gate
 back_path: /lovelace/overview
 ```
 
 - `gate` udostępnia przycisk dla zamkniętej bramy typu `cover`, która obsługuje otwieranie. Dopiero **Otwórz teraz** wysyła fizyczne polecenie w imieniu użytkownika HA. Potwierdzenie wygasa po 10 sekundach.
-- `ring` działa tylko ze starszą wersją integracji bez statusu na żywo (0.1.x). W wersji 0.2.2 możesz pominąć wpis `ring: event.example_doorbell`.
+- `ring` działa tylko ze starszą wersją integracji bez statusu na żywo (0.1.x). W wersji 0.2.3 możesz pominąć wpis `ring: event.example_doorbell`.
 - `back_path` dodaje przycisk **Wróć**. Kończy rozmowę i wraca do wskazanego widoku HA.
 - `source` pozwala ręcznie ustawić typ urządzenia na `tablet`, `phone` lub `browser`. Karta użyje typu urządzenia jako podpisu odbierającego tylko wtedy, gdy imię z konta HA jest niedostępne. We wspólnym widoku pomiń tę opcję.
 

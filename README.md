@@ -6,9 +6,9 @@
 
 Answer a **UniFi Protect G4 Doorbell Pro PoE** from a Home Assistant dashboard. See the visitor, see who is speaking, talk both ways and optionally open a gate without leaving the call. The integration includes a dashboard card in English and Polish. The microphone stays off until you tap **Talk** or **Test microphone**.
 
-**Upgrading from 0.2.0 or 0.2.1** — Download 0.2.2 in HACS and fully reload the HA page on each device. The new card also works with the previous backend and hides history immediately. Until your next Core restart the old backend will still keep the last ten calls in memory and HACS may report a pending restart. Restarting Core loads the new Python code without history. Upgrades from 0.1.x require a restart to enable shared status.
+**Upgrading to 0.2.3** — Download the update in HACS. From 0.2.x, fully reload each client to use the new card. If an old client still displays past calls, follow the steps below. Your next Core restart activates the Python update. Until then a 0.2.0 or 0.2.1 backend can still keep the last ten calls in memory. Upgrading from 0.1.x requires a Core restart to enable shared status.
 
-**Future card-only updates** — Once Core is running the 0.2.2 backend, you can download a compatible UI update, reload just UniFi Doorbell in **Settings → Devices & services** and refresh the HA pages. The integration checks the card file contents on reload. Wait for any call to end first, as reloading stops it. Python updates still require a Core restart.
+**Future card-only updates** — Once Core is running the 0.2.3 backend, you can download a compatible UI update, reload just UniFi Doorbell in **Settings → Devices & services** and refresh the HA pages. The integration checks the card file contents on reload. Wait for any call to end first, as reloading stops it. Python updates still require a Core restart.
 
 ## Live call status
 
@@ -36,8 +36,10 @@ Use separate HA accounts for each person. For a shared tablet, you can create a 
 4. Refresh the browser or reload Fully. The integration registers the included card automatically. Add a **Manual** card, preferably in a **Panel** view, with the following YAML.
 
 ```yaml
-type: custom:unifi-doorbell
+type: custom:unifi-doorbell-live
 ```
+
+The previous card type `custom:unifi-doorbell` remains supported. If an older copy is already registered in the app, add `/unifi_doorbell/unifi-doorbell-live.js?v=0.2.3` as a JavaScript module in the dashboard resources and switch the card type to `custom:unifi-doorbell-live`. Reload the HA page on every device. Once the new backend is running it loads the card automatically, so you can remove the extra resource.
 
 For manual installation, copy only `custom_components/unifi_doorbell` into the Home Assistant configuration directory under `custom_components/`, then follow steps 2–4 starting at the restart. To change the doorbell later, use **Reconfigure** and reload your dashboards.
 
@@ -46,7 +48,7 @@ For manual installation, copy only `custom_components/unifi_doorbell` into the H
 Replace the example IDs with your own. Omit any option you do not use.
 
 ```yaml
-type: custom:unifi-doorbell
+type: custom:unifi-doorbell-live
 gate: cover.example_gate
 back_path: /lovelace/overview
 ```
@@ -54,7 +56,7 @@ back_path: /lovelace/overview
 | Setting | Effect |
 | --- | --- |
 | `gate` | Adds a two-step **Open gate** button for a closed cover that supports opening. **Open now** sends a real `cover.open_cover` command as the signed-in user. Confirmation expires after ten seconds. |
-| `ring` | Legacy fallback only. A setting such as `ring: event.example_doorbell` applies only to older integrations without live status (0.1.x). Omit it on 0.2.2. |
+| `ring` | Legacy fallback only. A setting such as `ring: event.example_doorbell` applies only to older integrations without live status (0.1.x). Omit it on 0.2.3. |
 | `back_path` | Adds a **Back** button that ends audio and returns to a local HA path. |
 | `source` | Overrides the detected device type with `tablet`, `phone` or `browser`. This type identifies the answering device only when HA has no usable account name. Omit it on a shared view. |
 

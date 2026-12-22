@@ -44,9 +44,13 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(set(en["config"]["step"][step]["data"]), {"camera", "speaker"})
 
     def test_resources(self):
-        card = (COMPONENT / "frontend/unifi-doorbell.js").read_text()
+        card = (COMPONENT / "frontend/unifi-doorbell-live.js").read_text()
         self.assertIn('const TAG = "unifi-doorbell"', card)
+        self.assertIn('const LIVE_TAG = "unifi-doorbell-live"', card)
         self.assertIn("unifi_doorbell/", card)
+        shim = (COMPONENT / "frontend/unifi-doorbell.js").read_text()
+        version = load_json(COMPONENT / "manifest.json")["version"]
+        self.assertIn(f'import "./unifi-doorbell-live.js?v={version}"', shim)
         for name, size in (("icon", 256), ("icon@2x", 512)):
             png = (COMPONENT / f"brand/{name}.png").read_bytes()
             self.assertEqual(png[:8], b"\x89PNG\r\n\x1a\n")

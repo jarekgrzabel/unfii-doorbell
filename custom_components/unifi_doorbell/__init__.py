@@ -25,7 +25,7 @@ from .transport import Sender
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 FRONTEND = Path(__file__).parent / "frontend"
-CARD_FILE = "unifi-doorbell.js"
+CARD_FILE = "unifi-doorbell-live.js"
 MAX_DURATION = 120
 IDLE_TIMEOUT = 4
 CALL_CHANGED = f"{DOMAIN}_call_changed"
