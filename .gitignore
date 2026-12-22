@@ -5,3 +5,22 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 *.zip
+
+# Local Home Assistant files and exports
+.storage/
+.cloud/
+.env
+.env.*
+secrets.yaml
+configuration.yaml
+automations.yaml
+scripts.yaml
+scenes.yaml
+ui-lovelace.yaml
+known_devices.yaml
+home-assistant.log*
+home-assistant_v2.db*
+*.tar
+*.tar.gz
+*.pem
+*.key

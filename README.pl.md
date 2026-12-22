@@ -1,12 +1,26 @@
 # UniFi Doorbell
 
-[Dodaj do HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Skonfiguruj w Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell) · [English](README.md)
+[Dodaj do HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Skonfiguruj w Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell) · [Instrukcja dla agenta](docs/AGENT_SETUP.md) · [English](README.md)
 
-Zobacz gościa, porozmawiaj z nim i sprawdź na pozostałych ekranach Home Assistanta, kto rozmawia. UniFi Doorbell obsługuje **jeden dzwonek G4 Doorbell Pro PoE** i jedną rozmowę naraz. Opcjonalnie możesz sterować bramą.
+Zobacz, kto dzwoni, porozmawiaj z gościem i otwórz bramę z jednego panelu Home Assistanta. Gdy ktoś odbierze, na pozostałych ekranach zobaczysz, kto rozmawia. Integracja społecznościowa UniFi Doorbell obsługuje **jeden dzwonek UniFi Protect G4 Doorbell Pro PoE** i jedną rozmowę naraz.
+
+![Połączenie przychodzące na tablecie z przyciskami Rozmawiaj, Odsłuch i opcjonalnym sterowaniem bramą](docs/images/tablet-pl.png)
+
+*Karta 0.5.0 uruchomiona lokalnie z symulacją dzwonienia i fikcyjną bramą. Widok z kamery zastępuje wygenerowana ilustracja. [Zrzut po angielsku](docs/images/tablet-en.png).*
+
+Zacznij od [podstawowej karty](#pierwsza-instalacja). Opcjonalnie włącz [powiadomienia i Live Activities na iPhonie](#powiadomienia-na-telefonach), [wybudzanie tabletu z Fully Kiosk i powrót do poprzedniego widoku](#tablet-z-fully-kiosk) lub [sterowanie bramą](#opcje-karty). Te funkcje działają bez importowania automatyzacji. Urządzenia i uprawnienia wybierasz we własnym HA.
 
 **HACS instaluje integrację i kartę w języku polskim i angielskim.** Home Assistant (HA) automatycznie rejestruje kartę. Ty wybierasz, gdzie ją umieścić. Pakiet nie instaluje serwera transmisji, kontenera Docker ani dodatkowych pakietów Pythona.
 
 W [pliku manifest.json](custom_components/unifi_doorbell/manifest.json) HA znajdzie listę wymaganych integracji, w tym UniFi Protect i WebRTC. Połączenie HA z konsolą Protect konfigurujesz samodzielnie. UniFi Doorbell używa tego połączenia. Nie potrzebujesz drugiego klucza API ani aplikacji Protect na telefonie.
+
+**Język.** Karta korzysta z języka interfejsu HA na danym urządzeniu. Dla języka polskiego wyświetla polskie teksty, a dla pozostałych angielskie. Nazwa bramy pochodzi z encji HA. W ustawieniach **UniFi Doorbell → Konfiguruj** wybierz osobno **Język powiadomień**. Jest wspólny dla wszystkich wybranych telefonów i Live Activities.
+
+## Konfiguracja z pomocą agenta AI
+
+Przekaż agentowi [instrukcję konfiguracji](docs/AGENT_SETUP.md) i poniższą prośbę. Hasła i klucze wpisuj bezpośrednio w HA.
+
+> Pomóż mi skonfigurować UniFi Doorbell zgodnie z instrukcją dla mojej wersji. Odpowiadaj po polsku. Zacznij od sprawdzenia zgodności w trybie tylko do odczytu. Pokaż, które urządzenia i ustawienia chcesz zmienić, jak to cofnąć i co wymaga mojej zgody. Podczas sprawdzania nie uruchamiaj bramy, mikrofonu ani powiadomień.
 
 ## Przed instalacją
 
@@ -119,4 +133,4 @@ Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doo
 
 Rozłączenie, ukrycie karty lub utrata połączenia kończy nadawanie. Rozmowa trwa do dwóch minut. HA zamyka sesję po czterech sekundach bez ramek dźwięku.
 
-W zgłoszeniu podaj wersje HA, Protect, przeglądarki i HACS oraz widoczny błąd. Pomiń dane logowania, prywatne adresy, wizerunki gości i dane sesji.
+W zgłoszeniu podaj wersje HA, Protect, przeglądarki i HACS oraz komunikat błędu po usunięciu prywatnych danych. Nie publikuj kopii zapasowych, eksportów konfiguracji, surowych dzienników, linków z tokenami ani obrazu z kamery. Jeśli chcesz wskazać element karty, możesz skorzystać ze zrzutu demonstracyjnego po [polsku](docs/images/tablet-pl.png) lub [angielsku](docs/images/tablet-en.png).

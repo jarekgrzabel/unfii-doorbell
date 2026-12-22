@@ -116,6 +116,34 @@ function setup(config = { gate }, previous) {
   return { card, audio, services, requests, nodes, labels, elem, advance, context, stream };
 }
 
+test("English controls and gate confirmation follow the HA locale without renaming the gate", () => {
+  const { card, labels, elem, stream, services, audio } = setup({ gate, back_path: "/lovelace/overview" });
+  const label = key => labels.find(node => node.dataset.label === key).textContent;
+  const cover = card.h.states[gate];
+  cover.attributes.friendly_name = "Example gate";
+  stream();
+  card.setCall({ state: "ringing" });
+  card.hass = { ...card.h, language: "pl" };
+  assert.equal(elem("#call span").textContent, "Rozmawiaj");
+  assert.equal(label("openGate"), "Otwórz bramę");
+  card.hass = { ...card.h, locale: { language: "en-GB" } };
+  assert.equal(elem("#call span").textContent, "Talk");
+  assert.equal(elem("#listen span").textContent, "Listen");
+  assert.equal(elem("#state").textContent, "Closed");
+  assert.equal(elem("#gate-name").textContent, "Example gate");
+  assert.equal(label("back"), "Back");
+  assert.equal(label("diagnostics"), "Diagnostics");
+  assert.equal(label("openGate"), "Open gate");
+  assert.equal(label("confirmGate"), "Open this gate?");
+  assert.equal(label("confirm"), "Open now");
+  assert.equal(label("cancel"), "Cancel");
+  card.mic = { test: false, requested: true };
+  card.buttons();
+  assert.equal(elem("#call span").textContent, "End call");
+  assert.equal(audio.requests, 0);
+  assert.deepEqual(services, []);
+});
+
 test("Answer deep link waits for live audio and a trusted local tap", async () => {
   const { card, context, elem, services, requests, audio } = setup();
   context.location.search = "?kiosk=1&unifi_doorbell=answer";

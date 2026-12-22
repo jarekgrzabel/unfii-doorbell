@@ -1,14 +1,26 @@
 # UniFi Doorbell
 
-![UniFi Doorbell](https://raw.githubusercontent.com/jarekgrzabel/unfii-doorbell/main/custom_components/unifi_doorbell/brand/icon.png)
+[Polska instrukcja](README.pl.md) · [Add to HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Set up in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell) · [Agent setup guide](docs/AGENT_SETUP.md)
 
-[Polska instrukcja](README.pl.md) · [Add to HACS](https://my.home-assistant.io/redirect/hacs_repository/?owner=jarekgrzabel&repository=unfii-doorbell&category=integration) · [Set up in Home Assistant](https://my.home-assistant.io/redirect/config_flow_start/?domain=unifi_doorbell)
+See who's at the door, talk to them and open a gate from the same Home Assistant dashboard. When someone answers, the other screens show who's talking. This community integration supports **one UniFi Protect G4 Doorbell Pro PoE** and one active call at a time.
 
-See the visitor, talk both ways and see who is speaking on other Home Assistant dashboards. UniFi Doorbell supports **one G4 Doorbell Pro PoE** and one active call at a time. Gate control is optional.
+![Incoming call on the English tablet card with Talk, Listen and optional gate controls](docs/images/tablet-en.png)
+
+*The 0.5.0 card rendered offline with a simulated ring, a fictional gate and a generated illustration in place of camera footage. [Polish screenshot](docs/images/tablet-pl.png).*
+
+Start with the [basic card](#first-installation). Add [phone alerts and iPhone Live Activities](#phone-notifications), [automatic wake and return on a Fully Kiosk tablet](#fully-kiosk-tablet) or [gate control](#optional-controls) as needed. These features work without importing automations. You choose the devices and permissions in your own HA instance.
 
 **HACS installs the integration and its English/Polish card.** Home Assistant (HA) registers the card automatically. You choose where to place it. The package installs no streaming server, Docker container or extra Python packages.
 
 The [manifest](custom_components/unifi_doorbell/manifest.json) tells HA which integrations to load, including UniFi Protect and WebRTC. You still need to connect HA to your Protect console. UniFi Doorbell reuses that connection. You need no second API key or Protect app on your phone.
+
+**Language.** The card uses the HA interface language on each device. It shows Polish for Polish locales and English otherwise. The gate name comes from your HA entity. Set **Notification language** separately in **UniFi Doorbell → Configure**. This one setting covers all selected phones and Live Activities.
+
+## Want help from an AI assistant?
+
+Give your assistant the [setup guide](docs/AGENT_SETUP.md) and this prompt. Enter any credentials directly in HA.
+
+> Follow the UniFi Doorbell setup guide for my installed version. Check compatibility in read-only mode first. Show me which devices and settings would change, how to undo each change and what needs my approval. Leave the gate, microphone and notifications alone during discovery.
 
 ## Before installing
 
@@ -121,7 +133,7 @@ The browser sends your voice over the authenticated HA connection. UniFi Doorbel
 
 Hanging up, hiding the card or disconnecting stops transmission. Calls last up to two minutes. HA closes a voice session after four seconds without audio frames.
 
-For issues, include the HA, Protect, browser and HACS versions and the visible error. Keep credentials, private URLs, visitor images and session data out of public reports.
+For issues, include the HA, Protect, browser and HACS versions and a redacted error message. Avoid uploading configuration exports, backups, logs, signed links or real camera images. Use the [English](docs/images/tablet-en.png) or [Polish](docs/images/tablet-pl.png) demo if you need to point out a control.
 
 ## Development
 
@@ -130,4 +142,4 @@ python3 -B -m unittest discover -s tests
 node --test tests/test_panel.cjs
 ```
 
-Offline tests simulate devices. The HA compatibility tests use the versions in the GitHub Actions workflow. This repository is a custom integration and does not include an open-source license.
+Offline tests simulate devices. The HA compatibility tests use the versions in the GitHub Actions workflow. Before publishing, stage the intended files and run `python3 -B tests/test_public_files.py`. This checks the Git index for common HA exports, credential patterns and screenshot metadata. Review the diff and visible image content separately. This repository is a custom integration and does not include an open-source license.
