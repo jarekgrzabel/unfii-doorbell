@@ -1,6 +1,6 @@
 # Set up UniFi Doorbell with an assistant
 
-This guide covers **0.5.0**. For another version, check the instructions shipped with that release.
+This guide covers **0.5.1**. For another version, check the instructions shipped with that release.
 The [English guide](../README.md) and [Polish guide](../README.pl.md) also work without an assistant.
 
 ## Copy this into your assistant
@@ -75,7 +75,7 @@ The examples below are fictional. Use the actual selections from the owner's HA 
 | Phones | Choose only approved Companion App recipients in `notify_services`. Set `notify_language` to `en` or `pl`. Leave `notify_image` off unless the owner accepts images appearing on a locked device. |
 | Live Activities | Select a subset of those recipients in `live_services` on supported iPhones with iOS 17.2 or later. A paired Apple Watch can mirror alerts. Use a phone or tablet for calls. |
 | Fully Kiosk | Select a loaded Fully Kiosk Browser device in `tablet_id`. Fully Plus with Remote Admin and an HA login are required. Set `tablet_origin` to the exact trusted HTTPS origin Fully uses, such as `https://ha.example.org:8123`. Preserve motion and sleep settings. |
-| Gate | This is a card option. Add `gate: cover.example_gate` only after confirming the right cover, opening support and intended users. Leave it out if the device's behavior is uncertain. |
+| Gate | This is a card option. Add `gate: cover.example_gate` only after confirming the right cover, supported directions and intended users. Check the reported state and position together. Leave it out if the device's behavior is uncertain. |
 
 Read the saved settings back. Phone and tablet option changes apply on the next ring without a Core restart.
 
@@ -86,7 +86,7 @@ Read the saved settings back. Phone and tablet option changes apply on the next 
 - **Tablet.** With permission to wake it and no active call, an HA administrator can send `unifi_doorbell/tablet_test`. Confirm full screen and automatic return after 25 seconds. The preview sends no phone alerts and disables microphone and gate controls. A real ring takes priority.
 - **Audio.** Let the owner use **Test microphone** locally for five seconds. For a live test, arrange a listener at the door first. Have the owner tap **Listen**, **Talk** and **End call**. Confirm sound in both directions and that the name clears on other cards.
 - **Ring.** A real press may trigger household automations and alert every selected phone. Coordinate the test with the owner. Verify the destination, active speaker and tablet return after hangup or 45 seconds unanswered. Respect manual navigation.
-- **Gate.** Never move a gate as an installation test. If the owner checks the confirmation prompt, choose **Cancel**. **Open now** sends a real command. Never repeat a command to resolve an unclear state.
+- **Gate.** Never move a gate as an installation test. If the owner checks the confirmation prompt, choose **Cancel**. **Open now** and **Close now** send real commands. Some controllers use the same physical impulse in both directions. Never repeat a command to resolve an unclear state.
 
 ## Hand over or recover
 

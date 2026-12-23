@@ -7,6 +7,22 @@
   const LIVE_TAG = "unifi-doorbell-live";
   if (customElements.get(LIVE_TAG)) return;
 
+  // HA CoverEntityFeature.OPEN and CLOSE. Never toggle on stale state.
+  const gateActions = {
+    closed: { feature: 1, service: "open_cover", icon: "gate-open", label: "openGate", question: "confirmGate", confirm: "confirm" },
+    open: { feature: 2, service: "close_cover", icon: "gate", label: "closeGate", question: "confirmClose", confirm: "closeNow" },
+  };
+
+  function gateState(cover) {
+    const state = cover?.state;
+    if (state === "opening" || state === "closing") return state;
+    if (state !== "closed" && state !== "open") return "unknown";
+    // Some controllers also report "open" while passing between end stops.
+    const position = cover.attributes?.current_position;
+    if (position == null || position === (state === "closed" ? 0 : 100)) return state;
+    return position > 0 && position < 100 ? "partial" : "unknown";
+  }
+
   const codec = {
     codec: "opus", sampleRate: 48000, numberOfChannels: 1, bitrate: 32000,
     opus: { format: "opus", frameDuration: 20000 },
@@ -150,12 +166,12 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     <div id="gate" class="box" hidden>
       <div class="row"><h2 id="gate-name"></h2><ha-icon class="gate" icon="mdi:gate"></ha-icon></div>
       <div id="state" aria-live="polite"></div>
-      <button id="open" disabled><ha-icon icon="mdi:gate-open"></ha-icon><span data-label="openGate"></span></button>
+      <button id="open" disabled><ha-icon></ha-icon><span></span></button>
       <div id="choice" hidden>
-        <p data-label="confirmGate"></p>
+        <p></p>
         <div class="buttons">
           <button id="cancel" data-label="cancel"></button>
-          <button id="confirm" data-label="confirm" disabled></button>
+          <button id="confirm" disabled><span></span></button>
         </div>
       </div>
       <p id="prompt" role="status"></p>
@@ -211,6 +227,11 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     stopTest: ["Stop test", "Zatrzymaj test"],
     openGate: ["Open gate", "Otwórz bramę"],
     confirmGate: ["Open this gate?", "Otworzyć tę bramę?"],
+    closeGate: ["Close gate", "Zamknij bramę"],
+    confirmClose: ["Close this gate?", "Zamknąć tę bramę?"],
+    closeNow: ["Close now", "Zamknij teraz"],
+    partial: ["Intermediate position", "Pozycja pośrednia"],
+    gateUnavailable: ["Control unavailable", "Sterowanie niedostępne"],
     cancel: ["Cancel", "Anuluj"],
     confirm: ["Open now", "Otwórz teraz"],
     closed: ["Closed", "Zamknięta"],
@@ -322,7 +343,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       this.el("#retry").onclick = () => { this.leave(); this.launch(); };
       this.el("#open").onclick = () => this.askGate();
       this.el("#cancel").onclick = () => this.resetGate(this.t("canceled"));
-      this.el("#confirm").onclick = event => this.openGate(event);
+      this.el("#confirm").onclick = event => this.confirmGate(event);
     }
 
     setConfig({ gate, ring, back_path, camera, source }) {
@@ -551,18 +572,27 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     updateGate() {
       const gate = this.config?.gate;
       const cover = gate && this.h?.states[gate];
-      const state = cover?.state;
-      this.allowed = !this.tabletTest && state === "closed" && !!(cover.attributes.supported_features & 1) && !!this.h.connected;
-      this.el("#open").disabled = !this.allowed || !!this.gateBusy;
-      if (!this.allowed && this.confirmUntil) this.resetGate("");
+      const state = gateState(cover);
+      const action = gateActions[state];
+      const supported = action && (cover.attributes?.supported_features & action.feature);
+      this.gateAction = supported && this.h.connected && !this.tabletTest && !this.gateBusy ? action : null;
+      this.el("#open").disabled = !this.gateAction;
+      if (this.pendingGate && (this.pendingGate.action !== this.gateAction || this.pendingGate.gate !== gate)) {
+        this.resetGate(this.t("canceled"));
+      }
       if (!gate) return;
       this.txt("gate-name", cover?.attributes.friendly_name || gate);
-      this.txt("state", this.t(["closed", "open", "opening", "closing"].includes(state) ? state : "unknown"));
+      this.txt("state", this.t(state));
+      this.txt("open span", this.t(supported ? action.label : "gateUnavailable"));
+      this.el("#open ha-icon").setAttribute("icon", supported ? "mdi:" + action.icon : "mdi:gate-alert");
+      this.txt("choice p", supported ? this.t(action.question) : "");
+      this.txt("confirm span", supported ? this.t(action.confirm) : "");
     }
 
     resetGate(message) {
       clearTimeout(this.cancelTimer);
       clearTimeout(this.readyTimer);
+      this.pendingGate = null;
       this.confirmUntil = 0;
       this.el("#choice").hidden = true;
       this.el("#open").hidden = false;
@@ -571,8 +601,11 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     }
 
     askGate() {
-      if (!this.allowed || this.gateBusy || this.confirmUntil) return;
+      const action = this.gateAction;
+      this.updateGate();
+      if (!action || action !== this.gateAction || this.pendingGate || document.hidden) return;
       this.resetGate("");
+      this.pendingGate = { gate: this.config.gate, action };
       this.el("#choice").hidden = false;
       this.el("#open").hidden = true;
       this.confirmUntil = Date.now() + 10000;
@@ -580,16 +613,17 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       this.cancelTimer = setTimeout(() => this.resetGate(this.t("expired")), 10000);
     }
 
-    async openGate(event) {
-      const gate = this.config?.gate;
-      if (!event.isTrusted || !gate || document.hidden || this.el("#confirm").disabled ||
-          Date.now() >= this.confirmUntil || !this.allowed || this.gateBusy ||
-          !this.h.connected || this.h.states[gate]?.state !== "closed") return;
+    async confirmGate(event) {
+      // Re-read state and features even if HA has not rendered a new frame yet.
+      this.updateGate();
+      if (!this.pendingGate || !event.isTrusted || document.hidden || this.el("#confirm").disabled ||
+          Date.now() >= this.confirmUntil) return;
+      const { gate, action } = this.pendingGate;
       this.resetGate(this.t("sending"));
       this.gateBusy = true;
       this.updateGate();
       try {
-        await this.h.callService("cover", "open_cover", { entity_id: gate });
+        await this.h.callService("cover", action.service, { entity_id: gate });
         if (gate === this.config.gate) this.txt("prompt", this.t("sent"));
       } catch {
         if (gate === this.config.gate) this.txt("prompt", this.t("unconfirmed"));

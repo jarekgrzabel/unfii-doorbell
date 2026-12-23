@@ -125,7 +125,7 @@ test("English controls and gate confirmation follow the HA locale without renami
   card.setCall({ state: "ringing" });
   card.hass = { ...card.h, language: "pl" };
   assert.equal(elem("#call span").textContent, "Rozmawiaj");
-  assert.equal(label("openGate"), "Otwórz bramę");
+  assert.equal(elem("#open span").textContent, "Otwórz bramę");
   card.hass = { ...card.h, locale: { language: "en-GB" } };
   assert.equal(elem("#call span").textContent, "Talk");
   assert.equal(elem("#listen span").textContent, "Listen");
@@ -133,10 +133,12 @@ test("English controls and gate confirmation follow the HA locale without renami
   assert.equal(elem("#gate-name").textContent, "Example gate");
   assert.equal(label("back"), "Back");
   assert.equal(label("diagnostics"), "Diagnostics");
-  assert.equal(label("openGate"), "Open gate");
-  assert.equal(label("confirmGate"), "Open this gate?");
-  assert.equal(label("confirm"), "Open now");
+  assert.equal(elem("#open span").textContent, "Open gate");
+  elem("#open").onclick({ isTrusted: true });
+  assert.equal(elem("#choice p").textContent, "Open this gate?");
+  assert.equal(elem("#confirm span").textContent, "Open now");
   assert.equal(label("cancel"), "Cancel");
+  elem("#cancel").onclick();
   card.mic = { test: false, requested: true };
   card.buttons();
   assert.equal(elem("#call span").textContent, "End call");
@@ -279,6 +281,10 @@ test("tablet preview on an older WebView is labelled and blocks calls and gate c
   card.hass = { ...card.h, language: "pl" };
   assert.equal(elem("#callState").textContent, "Test tabletu");
   assert.equal(elem("#call").disabled, true);
+  assert.equal(elem("#open").disabled, true);
+  card.askGate();
+  assert.equal(elem("#choice").hidden, true);
+  card.hass = { ...card.h, states: { [gate]: { state: "open", attributes: { supported_features: 3 } } } };
   assert.equal(elem("#open").disabled, true);
   card.askGate();
   assert.equal(elem("#choice").hidden, true);
@@ -822,35 +828,136 @@ test("gate confirmation and cancel preserve an active conversation", async () =>
   assert.equal(services.length, 0);
 });
 
-test("double tap, synthetic confirmation, timeout, lost link, hidden panel or changed state never trigger movement", async () => {
-  for (const condition of ["double", "synthetic", "expired", "disconnected", "hidden", "opened", "config"]) {
-    const { card, services, advance, context } = setup();
-    card.askGate();
-    if (condition !== "double") advance(1100);
-    if (condition === "expired") advance(10000);
-    if (condition === "disconnected") card.h.connected = false;
-    if (condition === "hidden") context.document.hidden = true;
-    if (condition === "opened") card.h.states[gate].state = "open";
-    if (condition === "config") card.setConfig({ gate: "cover.other" });
-    await card.openGate({ isTrusted: condition !== "synthetic" });
-    assert.equal(services.length, 0, condition);
+test("open gate offers closing in both languages and a state change cancels a pending confirmation", async () => {
+  const { card, elem, advance, services } = setup();
+  const show = (language, state) => {
+    card.hass = { ...card.h, language, states: { [gate]: { state, attributes: { supported_features: 3 } } } };
+  };
+  for (const [language, action, question, confirm] of [
+    ["pl", "Zamknij bramę", "Zamknąć tę bramę?", "Zamknij teraz"],
+    ["en", "Close gate", "Close this gate?", "Close now"],
+  ]) {
+    show(language, "closed");
+    elem("#open").onclick({ isTrusted: true });
+    show(language, "open");
+    assert.equal(elem("#choice").hidden, true);
+    assert.equal(elem("#open span").textContent, action);
+    elem("#open").onclick({ isTrusted: true });
+    assert.equal(elem("#choice p").textContent, question);
+    assert.equal(elem("#confirm span").textContent, confirm);
+    advance(1100);
+    show(language, "closed");
+    assert.equal(elem("#choice").hidden, true);
+    await elem("#confirm").onclick({ isTrusted: true });
+    assert.deepEqual(services, []);
   }
 });
 
-test("confirmed simulated opening targets only the configured cover and keeps both streams", async () => {
-  const { card, stream, services, advance } = setup();
-  stream();
-  await card.startMic(false);
-  const { mic, rx } = card;
+test("moving, unknown, unavailable and unsupported gates cannot start a confirmation", () => {
+  const { card, elem, services } = setup();
+  for (const [state, supported_features] of [
+    ["opening", 3], ["closing", 3], ["unavailable", 3], ["unknown", 3], ["open", 1], ["closed", 2], ["open", 0],
+  ]) {
+    card.hass = { ...card.h, states: { [gate]: { state, attributes: { supported_features } } } };
+    assert.equal(elem("#open").disabled, true, state);
+    card.askGate();
+    assert.equal(elem("#choice").hidden, true, state);
+  }
+  assert.deepEqual(services, []);
+});
+
+test("a gate reporting open during travel only offers closing at the end stop", async () => {
+  const { card, elem, advance, services } = setup();
+  const show = (state, position) => {
+    const cover = { state, attributes: { current_position: position, supported_features: 3 } };
+    card.hass = { ...card.h, language: "pl", states: { [gate]: cover } };
+  };
+  show("closed", 0);
+  assert.equal(elem("#open span").textContent, "Otwórz bramę");
+  assert.equal(elem("#open ha-icon").attributes.icon, "mdi:gate-open");
+  show("open", 50);
+  assert.equal(elem("#state").textContent, "Pozycja pośrednia");
+  assert.equal(elem("#open").disabled, true);
+  show("open", 100);
+  assert.equal(elem("#open span").textContent, "Zamknij bramę");
+  assert.equal(elem("#open ha-icon").attributes.icon, "mdi:gate");
   card.askGate();
   advance(1100);
-  await card.openGate({ isTrusted: true });
-  await card.openGate({ isTrusted: true });
-  assert.equal(services.length, 1);
-  assert.equal(services[0][0], "cover");
-  assert.equal(services[0][1], "open_cover");
-  assert.equal(services[0][2].entity_id, gate);
-  assert.equal(card.rx, rx);
-  assert.equal(card.mic, mic);
-  assert.ok(!card.video.muted);
+  show("open", 50);
+  assert.equal(elem("#choice").hidden, true);
+  show("open", 100);
+  await elem("#confirm").onclick({ isTrusted: true });
+  for (const [state, position] of [["closed", 100], ["open", 0], ["open", -1], ["open", 101]]) {
+    show(state, position);
+    assert.equal(elem("#open").disabled, true);
+  }
+  assert.deepEqual(services, []);
 });
+
+test("one impulse cannot turn into a second command after a position update or failure", async () => {
+  const { card, elem, advance, services } = setup();
+  card.h.callService = async (...args) => {
+    services.push(args);
+    throw new Error("Missing acknowledgement");
+  };
+  card.askGate();
+  advance(1100);
+  await elem("#confirm").onclick({ isTrusted: true });
+  card.hass = { ...card.h, states: { [gate]: { state: "open", attributes: { supported_features: 3 } } } };
+  assert.equal(elem("#open").disabled, true);
+  card.askGate();
+  advance(5000);
+  await elem("#confirm").onclick({ isTrusted: true });
+  assert.equal(services.length, 1);
+  assert.equal(elem("#open").disabled, false);
+  assert.equal(elem("#open span").textContent, "Close gate");
+});
+
+for (const [state, feature, service] of [["closed", 1, "open_cover"], ["open", 2, "close_cover"]]) {
+  test(`${service} rejects early, synthetic, expired and stale confirmations`, async () => {
+    for (const condition of ["double", "synthetic", "expired", "disconnected", "hidden", "state", "feature", "config"]) {
+      const { card, services, elem, advance, context } = setup();
+      const cover = card.h.states[gate];
+      cover.state = state;
+      card.updateGate();
+      elem("#open").onclick({ isTrusted: true });
+      assert.equal(elem("#choice").hidden, false);
+      if (condition !== "double") advance(1100);
+      if (condition === "expired") advance(10000);
+      if (condition === "disconnected") card.h.connected = false;
+      if (condition === "hidden") context.document.hidden = true;
+      // Mutate without a render to simulate an update arriving just before the tap.
+      if (condition === "state") cover.state = state === "closed" ? "open" : "closed";
+      if (condition === "feature") cover.attributes.supported_features &= ~feature;
+      if (condition === "config") card.setConfig({ gate: "cover.other" });
+      await elem("#confirm").onclick({ isTrusted: condition !== "synthetic" });
+      if (condition === "state" || condition === "feature") {
+        cover.state = state;
+        cover.attributes.supported_features = 3;
+        await elem("#confirm").onclick({ isTrusted: true });
+      }
+      assert.equal(services.length, 0, condition);
+    }
+  });
+
+  test(`confirmed ${service} targets only the configured gate once and keeps both streams`, async () => {
+    const { card, stream, services, elem, advance } = setup();
+    card.hass = { ...card.h, states: { [gate]: { state, attributes: { supported_features: feature } } } };
+    stream();
+    await card.startMic(false);
+    const { mic, rx } = card;
+    elem("#open").onclick({ isTrusted: true });
+    assert.equal(elem("#choice").hidden, false);
+    advance(1100);
+    assert.equal(services.length, 0);
+    await elem("#confirm").onclick({ isTrusted: true });
+    await elem("#confirm").onclick({ isTrusted: true });
+    assert.equal(services.length, 1);
+    assert.equal(services[0][0], "cover");
+    assert.equal(services[0][1], service);
+    assert.equal(services[0][2].entity_id, gate);
+    assert.equal(card.rx, rx);
+    assert.equal(card.mic, mic);
+    assert.ok(!card.video.muted);
+  });
+}

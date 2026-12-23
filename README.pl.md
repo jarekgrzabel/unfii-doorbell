@@ -116,20 +116,22 @@ gate: cover.example_gate
 back_path: /lovelace/overview
 ```
 
-- `gate` dodaje dwuetapowe otwieranie zamkniętej bramy typu `cover`, która obsługuje otwieranie. **Otwórz teraz** wysyła rzeczywiste polecenie `cover.open_cover` w imieniu zalogowanego użytkownika. Potwierdzenie wygasa po dziesięciu sekundach. Wybierz **Anuluj**, żeby sprawdzić przycisk bez poruszania bramą.
+- `gate` pokazuje **Otwórz bramę**, gdy brama jest zamknięta, a **Zamknij bramę**, gdy jest otwarta, o ile encja obsługuje dany kierunek. **Otwórz teraz** lub **Zamknij teraz** wysyła jedno rzeczywiste polecenie `cover.open_cover` lub `cover.close_cover` w imieniu zalogowanego użytkownika. Potwierdzaj tylko wtedy, gdy widzisz, że przejazd jest wolny. Wybierz **Anuluj**, żeby sprawdzić przycisk bez poruszania bramą.
+- Jeśli HA podaje pozycję, karta wymaga 0% dla bramy zamkniętej lub 100% dla otwartej. Niektóre sterowniki zgłaszają stan „otwarta” również w trakcie ruchu. Karta blokuje sterowanie przy pozycji pośredniej, podczas ruchu oraz przy sprzecznych lub nieznanych wskazaniach. Zmiana kierunku lub utrata możliwości sterowania anuluje potwierdzenie. Potwierdzenie wygasa też po dziesięciu sekundach. Karta nie ponawia poleceń automatycznie.
 - `back_path` wskazuje widok HA dla przycisku **Wróć** na ręcznie otwartej karcie. W widoku otwartym automatycznie tablet wraca do poprzedniego panelu.
 - `source` pozwala wskazać typ urządzenia `tablet`, `phone` lub `browser`, gdy HA nie podaje imienia. We wspólnym widoku pomiń tę opcję.
 - `ring` jest przydatne wyłącznie w wersjach 0.1.x. Nowsze wersje automatycznie rozpoznają włączoną encję dzwonienia.
 
-## Aktualizacja do 0.5.0
+## Aktualizacja do 0.5.1
 
-- **Z wcześniejszych wersji** — Pobierz wersję 0.5.0 w HACS, raz uruchom ponownie Core i odśwież stronę HA na każdym urządzeniu, także w Fully. Integracja zachowa ustawienia telefonów. Aby włączyć obsługę tabletu, wybierz **Konfiguruj** i wykonaj opisane wyżej kroki.
-- **Jeżeli aplikacja nadal wyświetla starą kartę** — Użyj typu `custom:unifi-doorbell-live`. Tylko w razie potrzeby ustaw adres modułu JavaScript w zasobach dashboardu na `/unifi_doorbell/unifi-doorbell-live.js?v=0.5.0`. Jeśli zasób dodano już ręcznie, zmień jego adres bez tworzenia duplikatu. Odśwież każdą aplikację. Kiedy nowy moduł serwerowy zacznie ładować kartę automatycznie, usuń dodatkowy ręczny wpis.
+- **Z wersji 0.5.0** — Pobierz 0.5.1 w HACS. Po zakończeniu rozmowy przeładuj samą integrację UniFi Doorbell i odśwież stronę HA na każdym urządzeniu. Nowy przycisk działa bez restartu Core. HACS może nadal sugerować restart, a działający moduł Pythona zgłaszać 0.5.0 do następnego uruchomienia Core.
+- **Z wersji starszych niż 0.5.0** — Pobierz wersję 0.5.1 w HACS, raz uruchom ponownie Core i odśwież stronę HA na każdym urządzeniu, także w Fully. Integracja zachowa ustawienia telefonów. Aby włączyć obsługę tabletu, wybierz **Konfiguruj** i wykonaj opisane wyżej kroki.
+- **Jeżeli aplikacja nadal wyświetla starą kartę** — Użyj typu `custom:unifi-doorbell-live`. Tylko w razie potrzeby ustaw adres modułu JavaScript w zasobach dashboardu na `/unifi_doorbell/unifi-doorbell-live.js?v=0.5.1`. Jeśli zasób dodano już ręcznie, zmień jego adres bez tworzenia duplikatu. Odśwież każdą aplikację. Kiedy nowy moduł serwerowy zacznie ładować kartę automatycznie, usuń dodatkowy ręczny wpis.
 - **Zmiany samej karty zgodne z działającym modułem** — Od wersji 0.2.2 możesz przeładować samą integrację UniFi Doorbell w **Ustawienia → Urządzenia i usługi** i odświeżyć stronę HA. Poczekaj na zakończenie rozmowy. Zmiany w kodzie Pythona zaczną działać po restarcie Core.
 
 ## Prywatność i pomoc
 
-Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.5.0 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
+Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.5.1 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
 
 Rozłączenie, ukrycie karty lub utrata połączenia kończy nadawanie. Rozmowa trwa do dwóch minut. HA zamyka sesję po czterech sekundach bez ramek dźwięku.
 

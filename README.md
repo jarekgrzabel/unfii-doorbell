@@ -116,20 +116,22 @@ gate: cover.example_gate
 back_path: /lovelace/overview
 ```
 
-- `gate` adds a two-step **Open gate** button for a closed cover that supports opening. **Open now** sends a real `cover.open_cover` command as the signed-in user. Confirmation expires after ten seconds. Choose **Cancel** to test without moving the gate.
+- `gate` adds **Open gate** when closed and **Close gate** when open, if the cover supports that direction. **Open now** or **Close now** sends one real `cover.open_cover` or `cover.close_cover` command as the signed-in user. Only confirm when you can see that the way is clear. Use **Cancel** to check the controls without moving the gate.
+- When HA reports a position, the card requires 0% for closed or 100% for open. Some controllers report “open” even during travel. Intermediate, moving, conflicting or unknown states disable the control. A change of direction or loss of control cancels a pending confirmation. It also expires after ten seconds. The card never retries a command automatically.
 - `back_path` sets the local HA destination for **Back** on manually opened cards. The automatic tablet view uses the previous dashboard.
 - `source` overrides the device type with `tablet`, `phone` or `browser` when HA has no usable account name. Omit this on shared views.
 - `ring` is a fallback for 0.1.x only. Current versions detect the enabled ring event automatically.
 
-## Upgrading to 0.5.0
+## Upgrading to 0.5.1
 
-- **From earlier versions** — Download 0.5.0 in HACS, restart Core once and reload the HA page on each device, including Fully. Existing phone settings carry over. To enable the tablet, open **Configure** and follow the steps above.
-- **If an older card persists** — Use `custom:unifi-doorbell-live`. Only if needed, set the dashboard JavaScript module URL to `/unifi_doorbell/unifi-doorbell-live.js?v=0.5.0`. Update any existing manual resource in place to avoid duplicates. Reload each client. Once the new backend loads the card automatically, remove the extra manual entry.
+- **From 0.5.0** — Download 0.5.1 in HACS. When no call is active, reload only the UniFi Doorbell integration and refresh the HA page on each device. The new button works without restarting Core. HACS may still suggest a restart and the loaded Python module may report 0.5.0 until the next Core start.
+- **From versions before 0.5.0** — Download 0.5.1 in HACS, restart Core once and reload the HA page on each device, including Fully. Existing phone settings carry over. To enable the tablet, open **Configure** and follow the steps above.
+- **If an older card persists** — Use `custom:unifi-doorbell-live`. Only if needed, set the dashboard JavaScript module URL to `/unifi_doorbell/unifi-doorbell-live.js?v=0.5.1`. Update any existing manual resource in place to avoid duplicates. Reload each client. Once the new backend loads the card automatically, remove the extra manual entry.
 - **Compatible card-only updates** — With backend 0.2.2 or newer, reload just UniFi Doorbell under **Settings → Devices & services**, then refresh the HA page. Wait for calls to finish first. Changes to Python code take effect at the next Core restart.
 
 ## Privacy and support
 
-The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.5.0 keeps no audio recordings or call history and leaves Protect recording settings unchanged. Your device may retain notifications. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
+The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.5.1 keeps no audio recordings or call history and leaves Protect recording settings unchanged. Your device may retain notifications. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
 
 Hanging up, hiding the card or disconnecting stops transmission. Calls last up to two minutes. HA closes a voice session after four seconds without audio frames.
 
