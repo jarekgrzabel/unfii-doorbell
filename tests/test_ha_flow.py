@@ -27,9 +27,11 @@ class ConfigFlowTests(unittest.TestCase):
                 async_entries=MagicMock(return_value=[self.entry]),
                 async_get_entry=MagicMock(return_value=self.entry),
             ),
-            states=SimpleNamespace(get=lambda _: SimpleNamespace(state="idle")),
+            states=SimpleNamespace(get=lambda _: SimpleNamespace(state="idle", attributes={})),
         )
         self.values = {"camera": "camera.entry", "speaker": "media_player.speaker"}
+        self.camera = {"camera": self.values["camera"]}
+        self.speaker = {"speaker": self.values["speaker"]}
         self.data = {"camera_id": "camera-uuid", "speaker_id": "speaker-uuid"}
         self.entities = [
             SimpleNamespace(
@@ -44,6 +46,7 @@ class ConfigFlowTests(unittest.TestCase):
         self.enterContext(patch.object(self.flow, "_async_current_entries", return_value=[]))
         self.enterContext(patch.object(cf.er, "async_get", return_value=SimpleNamespace(async_get=registry.get)))
         self.enterContext(patch.object(cf.er, "async_entries_for_config_entry", return_value=self.entities))
+        self.enterContext(patch.object(cf.er, "async_entries_for_device", return_value=self.entities))
         self.enterContext(patch.object(cf.dr, "async_get",
                                        return_value=SimpleNamespace(async_get=lambda _: self.device)))
         self.enterContext(patch.object(cf, "get_camera_from_entity_id",
@@ -51,6 +54,11 @@ class ConfigFlowTests(unittest.TestCase):
 
     def tearDown(self):
         self.api.create_talkback_session_public.assert_not_called()
+
+    def select_camera(self):
+        result = asyncio.run(self.flow.async_step_user(self.camera))
+        self.assertEqual(result["step_id"], "speaker")
+        return result
 
     def test_api_contract(self):
         from homeassistant.components.frontend import add_extra_js_url, remove_extra_js_url
@@ -61,32 +69,110 @@ class ConfigFlowTests(unittest.TestCase):
         self.assertTrue(callable(ProtectApiClient.create_talkback_session_public))
         form = asyncio.run(self.flow.async_step_user())
         self.assertEqual(form["step_id"], "user")
-        self.assertEqual(form["data_schema"](self.values), self.values)
-        result = asyncio.run(self.flow.async_step_user(self.values))
+        self.assertEqual(form["data_schema"](self.camera), self.camera)
+        speakers = self.select_camera()
+        self.assertEqual(speakers["data_schema"](self.speaker), self.speaker)
+        self.assertEqual(speakers["description_placeholders"]["webrtc"], "✓")
+        self.assertEqual(speakers["description_placeholders"]["talkback"], "✓")
+        result = asyncio.run(self.flow.async_step_speaker(self.speaker))
         self.assertEqual(result["data"], self.data)
+
+    def test_feature_flag_defaults_are_not_explicit_negatives(self):
+        try:
+            from uiprotect.data.public_devices import PublicCameraFeatureFlags
+        except ImportError:
+            self.skipTest("Protect client does not expose PublicCameraFeatureFlags")
+        if not hasattr(PublicCameraFeatureFlags, "model_construct"):
+            self.skipTest("Feature flags are not a Pydantic model")
+        public = self.api.public_bootstrap.cameras["id"]
+        public.feature_flags = PublicCameraFeatureFlags.model_construct()
+        marks = self.select_camera()["description_placeholders"]
+        self.assertEqual(marks["microphone"], "?")
+        self.assertEqual(marks["talkback"], "✓")
+
+    def test_identical_flow_for_wifi_unknown_and_missing_model(self):
+        for model in ("G4 Doorbell Pro", "UVC G4 Doorbell Pro", "Other", None):
+            with self.subTest(model=model), patch.object(self.device, "model", model):
+                self.select_camera()
+                result = asyncio.run(self.flow.async_step_speaker(self.speaker))
+                self.assertEqual(result["data"], self.data)
 
     def test_setup_errors(self):
         with patch.object(self.flow.hass.config_entries, "async_entries", return_value=[]):
             self.assertEqual(asyncio.run(self.flow.async_step_user())["reason"], "protect_missing")
         with patch.object(self.entry.state, "value", "setup_retry"):
             self.assertEqual(asyncio.run(self.flow.async_step_user())["reason"], "protect_unavailable")
-        with patch.object(self.device, "model", "Other"):
-            self.assertEqual(asyncio.run(self.flow.async_step_user())["reason"], "unsupported_device")
-        with patch.object(self.entities[1], "disabled", True):
+        with patch.object(self.entities[0], "disabled", True):
             self.assertEqual(asyncio.run(self.flow.async_step_user())["reason"], "entities_missing")
-        with patch.object(self.api, "has_public_bootstrap", False):
-            result = asyncio.run(self.flow.async_step_user(self.values))
-            self.assertEqual(result["errors"]["base"], "api_unavailable")
-        with patch.object(self.api, "create_talkback_session_public", None):
-            result = asyncio.run(self.flow.async_step_user(self.values))
-            self.assertEqual(result["errors"]["base"], "talkback_missing")
         with patch.object(self.cf, "resolve_entities", return_value=None):
-            result = asyncio.run(self.flow.async_step_user(self.values))
+            result = asyncio.run(self.flow.async_step_user(self.camera))
             self.assertEqual(result["errors"]["base"], "invalid_pair")
+
+    def test_speakers_from_other_devices_or_entries_never_offered(self):
+        for attr, value in (("device_id", "other"), ("config_entry_id", "other"),
+                            ("disabled", True), ("platform", "other")):
+            with self.subTest(attr=attr), patch.object(self.entities[1], attr, value):
+                form = self.select_camera()
+                self.assertFalse(form["data_schema"].schema)
+                self.assertEqual(form["description_placeholders"]["talkback"], "–")
+                forged = asyncio.run(self.flow.async_step_speaker(self.speaker))
+                self.assertEqual(forged["reason"], "invalid_pair")
+                preview = asyncio.run(self.flow.async_step_speaker({}))
+                self.assertEqual(preview["data"], {**self.data, "speaker_id": ""})
+
+    def test_allow_preview_when_api_or_talkback_unavailable(self):
+        for attr, value in (("has_public_bootstrap", False), ("create_talkback_session_public", None)):
+            with self.subTest(attr=attr), patch.object(self.api, attr, value):
+                form = self.select_camera()
+                self.assertEqual(form["description_placeholders"]["talkback"], "–")
+                self.assertEqual(form["data_schema"]({}), {})
+                result = asyncio.run(self.flow.async_step_speaker({}))
+                self.assertEqual(result["data"], {**self.data, "speaker_id": ""})
+                self.select_camera()
+                result = asyncio.run(self.flow.async_step_speaker(self.speaker))
+                self.assertEqual(result["data"], self.data)
+
+    def test_speaker_name_reuse_during_setup_is_rejected(self):
+        self.select_camera()
+        self.entities[1].id = "replacement-uuid"
+        result = asyncio.run(self.flow.async_step_speaker(self.speaker))
+        self.assertEqual(result["reason"], "invalid_pair")
+
+    def test_matching_doorbell_event_changes_setup_summary(self):
+        self.assertEqual(self.select_camera()["description_placeholders"]["ring"], "–")
+        event = SimpleNamespace(
+            id="event-uuid", entity_id="event.bell", device_id="bell", config_entry_id="protect",
+            platform="unifiprotect", disabled=False, translation_key="doorbell",
+        )
+        self.entities.append(event)
+        self.assertEqual(self.select_camera()["description_placeholders"]["ring"], "✓")
+        event.config_entry_id = "other"
+        self.assertEqual(self.select_camera()["description_placeholders"]["ring"], "–")
+
+    def test_reconfigure_can_clear_speaker_even_after_disabling_it(self):
+        entry = SimpleNamespace(data=self.data)
+        with (
+            patch.object(self.flow, "_get_reconfigure_entry", return_value=entry),
+            patch.object(self.flow, "async_update_reload_and_abort", return_value={}) as update,
+        ):
+            speaker = asyncio.run(self.flow.async_step_reconfigure(self.camera))
+            key = next(iter(speaker["data_schema"].schema))
+            self.assertEqual(key.description["suggested_value"], self.values["speaker"])
+            self.assertEqual(speaker["data_schema"]({}), {})
+            self.entities[1].disabled = True
+            form = asyncio.run(self.flow.async_step_reconfigure())
+            key = next(iter(form["data_schema"].schema))
+            self.assertEqual(key.description["suggested_value"], self.values["camera"])
+            speaker = asyncio.run(self.flow.async_step_reconfigure(self.camera))
+            asyncio.run(self.flow.async_step_speaker(speaker["data_schema"]({})))
+            update.assert_called_once_with(
+                entry, data_updates={**self.data, "speaker_id": ""}, reload_even_if_entry_is_unchanged=False,
+            )
 
     def test_preview_warning_retry_then_webrtc(self):
         self.caps.frontend_stream_types = {self.cf.StreamType.HLS}
-        warning = asyncio.run(self.flow.async_step_user(self.values))
+        self.assertEqual(self.select_camera()["description_placeholders"]["webrtc"], "–")
+        warning = asyncio.run(self.flow.async_step_speaker(self.speaker))
         self.assertEqual(warning["step_id"], "stream")
         self.assertFalse(warning["data_schema"]({})["allow_preview"])
         self.assertEqual(asyncio.run(self.flow.async_step_stream({}))["step_id"], "stream")
@@ -95,7 +181,8 @@ class ConfigFlowTests(unittest.TestCase):
 
     def test_preview_does_not_bypass_pairing_or_reconfigure(self):
         self.caps.frontend_stream_types = set()
-        self.assertEqual(asyncio.run(self.flow.async_step_user(self.values))["step_id"], "stream")
+        self.select_camera()
+        self.assertEqual(asyncio.run(self.flow.async_step_speaker(self.speaker))["step_id"], "stream")
         with patch.object(self.entities[1], "device_id", "other"):
             result = asyncio.run(self.flow.async_step_stream({"allow_preview": True}))
             self.assertEqual(result["reason"], "invalid_pair")
@@ -106,7 +193,8 @@ class ConfigFlowTests(unittest.TestCase):
         ):
             form = asyncio.run(self.flow.async_step_reconfigure())
             self.assertEqual(form["step_id"], "reconfigure")
-            warning = asyncio.run(self.flow.async_step_reconfigure(self.values))
+            asyncio.run(self.flow.async_step_reconfigure(self.camera))
+            warning = asyncio.run(self.flow.async_step_speaker(self.speaker))
             self.assertEqual(warning["step_id"], "stream")
             update.assert_not_called()
             asyncio.run(self.flow.async_step_stream({"allow_preview": True}))

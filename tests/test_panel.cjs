@@ -453,7 +453,7 @@ test("backend camera is resolved before WebRTC, even without an encoder, and no 
 test("diagnostics explain unavailable HA or Protect access without leaking connection details", async () => {
   for (const [code, expected] of [
     ["unavailable", /UniFi Doorbell/], ["unauthorized", /speaker control/],
-    ["protect_unavailable", /UniFi Protect/], ["invalid_pair", /G4 Doorbell Pro PoE/],
+    ["protect_unavailable", /UniFi Protect/], ["invalid_pair", /Protect camera.*same device/],
     ["device_unavailable", /online/], ["api_unavailable", /API key/],
   ]) {
     const { card, audio, elem } = setup({});
@@ -541,6 +541,115 @@ test("diagnostics distinguish preview, track and packets while retaining older H
     assert.match(elem("#diagAudio").textContent, /Odbieram/);
     assert.equal(audio.requests, 0);
     assert.equal(requests.length, 1);
+  }
+});
+
+async function connectedPanel(capabilities, options = {}) {
+  const panel = setup();
+  const { card, context, requests } = panel;
+  const original = card.h.callWS;
+  const tracks = options.audio === false ? [] : [{ readyState: "live" }];
+  const state = capabilities.ring ? "ringing" : "idle";
+  context.location.search = "?unifi_doorbell=answer";
+  card.h.callWS = async msg => {
+    if (msg.type !== "unifi_doorbell/status") return original(msg);
+    requests.push(msg);
+    return { camera, call: { state }, capabilities, ready: capabilities.talkback, talkback_api: options.api !== false };
+  };
+  card.h.connection = { async subscribeMessage() { return async () => {}; } };
+  card.receive = run => {
+    assert.equal(run.camera, camera);
+    card.rx = { live: true, stream: { getAudioTracks: () => tracks, getTracks: () => [] } };
+  };
+  card.isConnected = true;
+  card.connectedCallback();
+  await flush();
+  return { ...panel, tracks };
+}
+
+test("ringing without a speaker or API preserves preview and gate, never offers answering", async () => {
+  for (const [speaker, api, hint] of [
+    [false, true, /No speaker/], [true, false, /API missing/], [true, true, /speaker access/],
+  ]) {
+    const { card, elem, requests, services, audio } = await connectedPanel(
+      { speaker, microphone: true, talkback: false, ring: true }, { api });
+    assert.equal(elem("#diagProtect").attributes["data-tone"], "ok");
+    assert.equal(elem("#diagVideo").textContent, "Live · WebRTC");
+    assert.equal(elem("#diagRing").textContent, "Detected");
+    assert.equal(elem("#diagSpeaker").attributes["data-tone"], speaker ? "ok" : "warn");
+    assert.match(elem("#diagSend").textContent, hint);
+    assert.match(elem("#support").textContent, hint);
+    assert.match(elem("#callState").textContent, /Ringing.*Preview only/);
+    assert.doesNotMatch(elem("#info").textContent, /Talk/);
+    assert.equal(elem("#answerHint").textContent, "");
+    assert.equal(elem("#call").disabled, true);
+    assert.equal(elem("#test").disabled, true);
+    assert.equal(elem("#open").disabled, false);
+    assert.equal(elem("#listen").disabled, false);
+    assert.equal(card.video.muted, true);
+    elem("#listen").onclick();
+    assert.equal(card.video.muted, false);
+    elem("#call").onclick({ isTrusted: true });
+    elem("#test").onclick({ isTrusted: true });
+    card.hass = { ...card.h, language: "pl" };
+    assert.match(elem("#callState").textContent, /Ktoś dzwoni.*Tylko podgląd/);
+    assert.equal(audio.requests, 0);
+    assert.deepEqual(services, []);
+    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status"]);
+    card.disconnectedCallback();
+  }
+});
+
+test("manual intercom requires a live audio track, even with missing or inaccurate hardware flags", async () => {
+  for (const microphone of [false, null, true]) {
+    const { card, elem, audio, requests, tracks } = await connectedPanel(
+      { speaker: true, microphone, talkback: true, ring: false }, { audio: false });
+    assert.match(elem("#diagRing").textContent, /Manual use only/);
+    assert.match(elem("#diagAudio").textContent, microphone === false ? /reports no camera microphone/ : /No audio track/);
+    assert.equal(elem("#call").disabled, true);
+    assert.equal(elem("#listen").disabled, true);
+    elem("#listen").onclick();
+    await card.startMic(false);
+    assert.equal(card.video.muted, true);
+    assert.equal(audio.requests, 0);
+    tracks.push({ readyState: "live" });
+    card.hass = { ...card.h, language: "pl" };
+    assert.match(elem("#diagRing").textContent, /Tylko obsługa ręczna/);
+    assert.equal(elem("#diagAudio").textContent, "Jest ścieżka audio");
+    assert.equal(elem("#call").disabled, false);
+    assert.equal(elem("#listen").disabled, false);
+    assert.equal(audio.requests, 0);
+    await card.startMic(false);
+    assert.equal(requests[1].type, "unifi_doorbell/start");
+    card.stopMic();
+    card.listen(true);
+    tracks[0].readyState = "ended";
+    card.buttons();
+    assert.equal(card.video.muted, true);
+    assert.equal(elem("#call").disabled, true);
+    assert.equal(elem("#listen").disabled, true);
+    card.disconnectedCallback();
+  }
+});
+
+test("unsupported sessions and loss of talkback access leave listening and gate control available", async () => {
+  for (const [code, reason] of [["unsupported", /Opus.*RTP/], ["api_unavailable", /speaker access/]]) {
+    const { card, elem, audio } = await connectedPanel(
+      { speaker: true, microphone: true, talkback: true, ring: true });
+    assert.match(elem("#answerHint").textContent, /Tap Talk/);
+    assert.equal(audio.requests, 0);
+    card.h.callWS = async () => { throw { code, message: "private details" }; };
+    await card.startMic(false);
+    assert.equal(audio.stops, 1);
+    assert.match(elem("#diagSend").textContent, reason);
+    assert.doesNotMatch(elem("#info").textContent, /private details/);
+    assert.equal(elem("#answerHint").textContent, "");
+    assert.equal(elem("#call").disabled, true);
+    assert.equal(elem("#listen").disabled, false);
+    assert.equal(elem("#open").disabled, false);
+    await card.startMic(false);
+    assert.equal(audio.requests, 1);
+    card.disconnectedCallback();
   }
 });
 

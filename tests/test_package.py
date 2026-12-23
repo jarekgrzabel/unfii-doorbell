@@ -46,11 +46,17 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(keys(en), keys(pl))
         self.assertEqual(set(en["config"]["step"]["stream"]["data"]), {"allow_preview"})
         errors = set(en["config"]["error"])
-        self.assertTrue({"invalid_pair", "api_unavailable", "talkback_missing"} <= errors)
-        self.assertTrue(errors | {"protect_missing", "entities_missing", "unsupported_device"}
+        self.assertTrue({"invalid_pair", "device_unavailable", "protect_unavailable"} <= errors)
+        self.assertTrue(errors | {"protect_missing", "entities_missing"}
                         <= set(en["config"]["abort"]))
         for step in ("user", "reconfigure"):
-            self.assertEqual(set(en["config"]["step"][step]["data"]), {"camera", "speaker"})
+            self.assertEqual(set(en["config"]["step"][step]["data"]), {"camera"})
+        for language in (en, pl):
+            step = language["config"]["step"]["speaker"]
+            self.assertEqual(set(step["data"]), {"speaker"})
+            for name in ("webrtc", "ring", "microphone", "talkback"):
+                self.assertIn("{" + name + "}", step["description"])
+            self.assertNotIn("G4 Doorbell", str(language["config"]))
 
     def test_resources(self):
         card = (COMPONENT / "frontend/unifi-doorbell-live.js").read_text()

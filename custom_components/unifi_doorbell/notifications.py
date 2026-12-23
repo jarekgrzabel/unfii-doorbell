@@ -7,7 +7,7 @@ from time import time
 
 from .calls import RING_TIMEOUT
 from .const import MAX_DURATION
-from .targets import resolve_entities
+from .targets import TargetUnavailable, camera_capabilities, resolve_entities, resolve_preview
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,13 +33,13 @@ def _recipients(options):
     }
 
 
-def notification_payload(tag, options, phase, call, camera, *, live=False):
+def notification_payload(tag, options, phase, call, camera, *, live=False, talkback=True):
     """Build fresh data for each state so old actions and names disappear."""
     pl = options.get("notify_language") == "pl"
     path = options["dashboard_path"]
     preview = f"{path}?unifi_doorbell=preview"
     answer = f"{path}?unifi_doorbell=answer"
-    destination = answer if live and phase == "ringing" else preview
+    destination = answer if live and talkback and phase == "ringing" else preview
     data = {"tag": tag, "url": destination, "clickAction": destination}
     # iOS mirrors this payload to the watch. URI action buttons there
     # would open the watch app instead of the intercom dashboard.
@@ -51,9 +51,9 @@ def notification_payload(tag, options, phase, call, camera, *, live=False):
         }]
     if phase == "ringing":
         message = "Ktoś czeka przy wejściu." if pl else "Someone is at the door."
-        if live:
-            message += " Odbierz na iPhonie." if pl else "Answer on your iPhone."
-        else:
+        if live and talkback:
+            message += " Odbierz na iPhonie." if pl else " Answer on your iPhone."
+        elif talkback:
             data["actions"].insert(0, {
                 "action": "URI", "identifier": "DOORBELL_ANSWER",
                 "title": "Odbierz" if pl else "Answer",
@@ -83,7 +83,7 @@ def _clear_activity(tag):
     return {"message": "clear_notification", "data": {"tag": tag}}
 
 
-def activity_payload(tag, options, phase, call):
+def activity_payload(tag, options, phase, call, *, talkback=True):
     """Keep the tap destination on every update and let iOS track elapsed time."""
     if phase not in ("ringing", "active"):
         return _clear_activity(tag)
@@ -99,7 +99,8 @@ def activity_payload(tag, options, phase, call):
     if phase == "ringing":
         message = "Ktoś czeka przy wejściu. Dotknij, aby zobaczyć gościa." if pl else "Tap to see the visitor."
         expiry = call["ring_at"] + RING_TIMEOUT
-        data["url"] = f"{path}?unifi_doorbell=answer"
+        action = "answer" if talkback else "preview"
+        data["url"] = f"{path}?unifi_doorbell={action}"
     else:
         name = call["name"] or ("Domownik" if pl else "Someone")
         message = f"{name} rozmawia z gościem." if pl else f"{name} is talking to the visitor."
@@ -156,18 +157,29 @@ class DoorbellNotifications:
         pair = None
         if self._phones and valid_dashboard_path(options.get("dashboard_path")):
             pair = resolve_entities(self._hass, self._entry.data)
+        talkback = False
+        if pair and phase == "ringing":
+            try:
+                target = resolve_preview(self._hass, pair[0])
+                talkback = camera_capabilities(self._hass, *pair, *target)["talkback"]
+            except TargetUnavailable:
+                # The ring itself remains useful even while the camera reconnects.
+                pass
         # Cleanup does not require the camera to still be available. Never
         # send call details to a newly enabled phone halfway through a call.
         for service in self._live_phones:
             if not pair or service not in self._phones or service not in options.get("live_services", ()):
                 self._enqueue(service, _clear_activity(self._live_tag))
             else:
-                self._enqueue(service, activity_payload(self._live_tag, options, phase, call))
+                self._enqueue(service, activity_payload(
+                    self._live_tag, options, phase, call, talkback=talkback
+                ))
         if not pair:
             return
         for service in self._phones:
             self._enqueue(service, notification_payload(
-                self._tag, options, phase, call, pair[0].entity_id, live=service in self._live_phones
+                self._tag, options, phase, call, pair[0].entity_id,
+                live=service in self._live_phones, talkback=talkback,
             ))
 
     def _enqueue(self, service, payload):

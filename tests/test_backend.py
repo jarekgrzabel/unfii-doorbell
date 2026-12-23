@@ -19,7 +19,12 @@ def load_component():
     spec = importlib.util.spec_from_file_location("test_doorbell", source / "__init__.py")
     module = importlib.util.module_from_spec(spec)
     identity = lambda value: value
-    registry = NS(async_get=lambda hass: hass.registry)
+    registry = NS(
+        async_get=lambda hass: hass.registry,
+        async_entries_for_device=lambda registry, device_id: [
+            entity for entity in registry.entries if entity.device_id == device_id
+        ],
+    )
     websocket = NS(websocket_command=lambda _: identity, async_response=identity)
     stubs = {
         "test_doorbell": module,
@@ -61,24 +66,25 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.conn = connection()
         self.caller = AsyncMock(return_value=TARGET)
         self.device = NS(model="G4 Doorbell Pro PoE")
+        self.public = NS(mac="AABBCCDDEEFF", id="camera-id")
         self.api = NS(
             has_public_bootstrap=True,
             create_talkback_session_public=self.caller,
-            public_bootstrap=NS(cameras={"id": NS(mac="AABBCCDDEEFF", id="camera-id")}),
+            public_bootstrap=NS(cameras={self.public.id: self.public}),
         )
         fields = dict(device_id="device", platform="unifiprotect", config_entry_id="config", disabled=False)
         self.camera = NS(id="camera-uuid", entity_id="camera.entry", unique_id="aa:bb:cc:dd:ee:ff_0", **fields)
         self.speaker = NS(id="speaker-uuid", entity_id="media_player.entry", **fields)
         entry = NS(domain="unifiprotect", state=NS(value="loaded"),
                    runtime_data=NS(api=self.api))
-        self.ring = NS(entity_id="event.bell", **fields)
+        self.ring = NS(entity_id="event.bell", translation_key="doorbell", **fields)
         registry = {self.camera.id: self.camera, self.speaker.id: self.speaker, "device": self.device,
                     self.ring.entity_id: self.ring}
         self.entry = MagicMock(entry_id="bell", options={},
                                data={"camera_id": self.camera.id, "speaker_id": self.speaker.id})
         self.hass = NS(
             config_entries=NS(async_get_entry=lambda _: entry),
-            registry=NS(async_get=registry.get),
+            registry=NS(async_get=registry.get, entries=[self.camera, self.speaker, self.ring]),
             data={}, bus=MagicMock(), states=NS(get=lambda _: NS(state="idle")), viewers=[],
             listen=self.listen, watch=self.watch, async_add_executor_job=asyncio.to_thread,
         )
@@ -361,8 +367,123 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_contact_from_status(self):
         app.status(self.hass, self.conn, {"id": 1, "type": "unifi_doorbell/status"})
         self.conn.send_result.assert_called_once_with(1, {"ready": True, "camera": "camera.entry",
+            "capabilities": {"microphone": None, "speaker": True, "talkback": True, "ring": True},
             "version": app.VERSION, "talkback_api": True, "call": self.bridge.calls.snapshot()})
         self.caller.assert_not_called()
+        self.socket.socket.assert_not_called()
+
+    def status_data(self):
+        self.conn.send_result.reset_mock()
+        app.status(self.hass, self.conn, {"id": 11})
+        self.conn.send_result.assert_called_once()
+        return self.conn.send_result.call_args.args[1]
+
+    async def test_model_never_decides_capabilities(self):
+        self.public.feature_flags = NS(has_speaker=True, has_mic=True)
+        enabled = {"speaker": True, "talkback": True, "ring": True, "microphone": True}
+        for model in ("G4 Doorbell Pro", "UVC G4 Doorbell Pro", "Other", None):
+            with self.subTest(model=model), patch.object(self.device, "model", model):
+                self.assertEqual(self.status_data()["capabilities"], enabled)
+        del self.device.model
+        self.assertEqual(self.status_data()["capabilities"], enabled)
+        self.caller.assert_not_called()
+        self.assertIsNotNone(await self.begin())
+        self.caller.assert_awaited_once_with(self.public.id)
+
+    async def test_reported_and_absent_flags_are_distinct(self):
+        flags = self.public.feature_flags = NS(has_mic=False, has_speaker=False, model_fields_set=set())
+        self.assertEqual(self.status_data()["capabilities"], {
+            "speaker": True, "talkback": True, "ring": True, "microphone": None,
+        })
+        flags.model_fields_set.add("has_mic")
+        self.assertIs(self.status_data()["capabilities"]["microphone"], False)
+        self.assertTrue(self.status_data()["ready"])
+        flags.model_fields_set.add("has_speaker")
+        result = self.status_data()
+        self.assertTrue(result["talkback_api"])
+        self.assertFalse(result["ready"])
+        self.assertFalse(result["capabilities"]["speaker"])
+        self.assertIsNone(await self.begin())
+        self.caller.assert_not_called()
+
+    async def test_camera_only_cannot_transmit_even_if_a_speaker_exists(self):
+        self.conn.user.permissions.check_entity.side_effect = lambda _, p: p == "read"
+        for speaker_id in ("", None):
+            self.entry.data["speaker_id"] = speaker_id
+            result = self.status_data()
+            self.assertFalse(result["ready"])
+            self.assertFalse(result["capabilities"]["speaker"])
+            self.assertTrue(result["capabilities"]["ring"])
+            self.assertIsNone(await self.begin())
+        self.entry.data.pop("speaker_id")
+        app.subscribe(self.hass, self.conn, {"id": 5})
+        self.press(self.ring_event())
+        self.assertEqual(self.conn.send_event.call_args.args[1]["state"], "ringing")
+        self.assertIsNone(await self.begin())
+        self.assertIsNone(self.bridge.owner)
+        self.caller.assert_not_called()
+        self.socket.socket.assert_not_called()
+
+    async def test_preview_alerts_never_offer_answer(self):
+        self.entry.data["speaker_id"] = ""
+        self.enable_push(live_services=["mobile_app_one"])
+        self.press(self.ring_event())
+        alerts = await self.delivered()
+        self.assertEqual(len(alerts), 3)
+        self.assertNotIn("Odbierz", repr(alerts))
+        for alert in alerts:
+            data = alert["data"]
+            self.assertTrue(data["url"].endswith("=preview"))
+            if "actions" in data:
+                self.assertEqual([a["title"] for a in data["actions"]], ["Podgląd"])
+        self.caller.assert_not_called()
+
+    async def test_manual_intercom_without_ring_and_detection_after_rename(self):
+        self.ring.translation_key = "motion"
+        self.assertFalse(self.status_data()["capabilities"]["ring"])
+        self.press(self.ring_event(kind="motion"))
+        self.assertEqual(self.bridge.calls.snapshot()["state"], "idle")
+        self.assertIsNotNone(await self.begin())
+        self.bridge.close()
+        self.ring.entity_id = "event.renamed"
+        attributes = {"event_types": ["ring"]}
+        with patch.object(self.hass.states, "get", return_value=NS(state="unknown", attributes=attributes)):
+            self.assertTrue(self.status_data()["capabilities"]["ring"])
+            for field, value in (("device_id", "other"), ("config_entry_id", "other"),
+                                 ("platform", "other"), ("disabled", True)):
+                with patch.object(self.ring, field, value):
+                    self.assertFalse(self.status_data()["capabilities"]["ring"])
+
+    async def test_video_survives_unavailable_speaker_and_unmatched_public_camera(self):
+        def verify_preview():
+            result = self.status_data()
+            self.assertEqual(result["camera"], "camera.entry")
+            self.assertFalse(result["ready"])
+            self.assertFalse(result["capabilities"]["talkback"])
+
+        with patch.object(self.hass.states, "get", side_effect=lambda entity_id:
+                          NS(state="unavailable" if entity_id == self.speaker.entity_id else "idle")):
+            verify_preview()
+            self.assertIsNone(await self.begin())
+        with patch.object(self.api, "has_public_bootstrap", False):
+            verify_preview()
+        for uid in ("bad_mac", "001122334455_0"):
+            with patch.object(self.camera, "unique_id", uid):
+                verify_preview()
+                self.assertIsNone(await self.begin())
+        self.api.public_bootstrap.cameras["other"] = NS(id="other", mac=self.public.mac)
+        verify_preview()
+        self.assertIsNone(await self.begin())
+        self.caller.assert_not_called()
+        self.socket.socket.assert_not_called()
+
+    async def test_talkback_lost_while_opening_session(self):
+        async def change_speaker(_):
+            self.public.feature_flags = NS(has_speaker=False)
+            return TARGET
+        self.caller.side_effect = change_speaker
+        self.assertIsNone(await self.begin())
+        self.assertFalse(self.bridge.owner)
         self.socket.socket.assert_not_called()
 
     async def test_prerequisite_errors_and_no_automatic_probes(self):
@@ -376,8 +497,6 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
             check_error("protect_unavailable")
         with patch.object(self.hass.states, "get", return_value=NS(state="unavailable")):
             check_error("device_unavailable")
-        with patch.object(self.api, "has_public_bootstrap", False):
-            check_error("api_unavailable")
         with patch.object(self.camera, "disabled", True):
             check_error("invalid_pair")
         with patch.object(self.api, "create_talkback_session_public", None):
@@ -489,9 +608,8 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         denied.send_event.assert_not_called()
 
     async def test_wrong_device_or_permissions(self):
-        self.device.model = "G4 Instant"
-        self.assertIsNone(await self.begin())
-        self.device.model = "G4 Doorbell Pro PoE"
+        with patch.object(self.camera, "device_id", "other"):
+            self.assertIsNone(await self.begin())
         self.conn.user.permissions.check_entity.side_effect = lambda _, p: p == "read"
         self.assertIsNone(await self.begin())
         self.caller.assert_not_called()
@@ -590,6 +708,7 @@ class TalkTests(unittest.IsolatedAsyncioTestCase):
         self.caller.assert_not_called()
         app.status(self.hass, self.conn, {"id": 2, "type": "unifi_doorbell/status"})
         self.conn.send_result.assert_called_once_with(2, {"ready": True, "camera": "camera.renamed",
+            "capabilities": {"microphone": None, "speaker": True, "talkback": True, "ring": True},
             "version": app.VERSION, "talkback_api": True, "call": self.bridge.calls.snapshot()})
 
     async def test_speaker_pairing(self):

@@ -187,6 +187,8 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       <summary data-label="diagnostics"></summary>
       <dl>
         <div><dt>UniFi Protect</dt><dd id="diagProtect"></dd></div>
+        <div><dt data-label="doorEvent"></dt><dd id="diagRing"></dd></div>
+        <div><dt data-label="speaker"></dt><dd id="diagSpeaker"></dd></div>
         <div><dt data-label="talkback"></dt><dd id="diagApi"></dd></div>
         <div><dt>WebRTC</dt><dd id="diagVideo"></dd></div>
         <div><dt data-label="doorAudio"></dt><dd id="diagAudio"></dd></div>
@@ -207,6 +209,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     tabletTest: ["Tablet test", "Test tabletu"],
     back: ["Back", "Wróć"],
     ring: ["Ringing · No one has answered yet", "Ktoś dzwoni · Jeszcze nikt nie odebrał"],
+    previewRing: ["Ringing · Preview only", "Ktoś dzwoni · Tylko podgląd"],
     idle: ["No active call", "Brak aktywnej rozmowy"],
     phone: ["Phone", "Telefon"],
     browser: ["Browser", "Przeglądarka"],
@@ -245,8 +248,16 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     sent: ["Command sent. Check the gate.", "Wysłano polecenie. Sprawdź stan bramy."],
     unconfirmed: ["No confirmation. Check the gate.", "Brak potwierdzenia. Sprawdź bramę."],
     intro: ["Listen plays doorbell audio. Talk also turns on the microphone.", "Odsłuch włącza dźwięk z dzwonka. Rozmawiaj włącza też mikrofon."],
+    listenOnly: ["Listen plays camera audio.", "Odsłuch włącza dźwięk z kamery."],
     checking: ["Checking audio support…", "Sprawdzam obsługę rozmów…"],
     diagnostics: ["Diagnostics", "Diagnostyka"],
+    doorEvent: ["Doorbell event", "Zdarzenie dzwonka"],
+    detected: ["Detected", "Wykryto"],
+    manual: ["Manual use only. No ring event detected.", "Tylko obsługa ręczna. Nie wykryto zdarzenia dzwonka."],
+    speaker: ["Speaker", "Głośnik"],
+    noSpeaker: ["Preview only. No speaker available.", "Tylko podgląd. Brak dostępnego głośnika."],
+    checkSpeaker: ["Check the speaker selection and its availability in HA.", "Sprawdź wybór i dostępność głośnika w HA."],
+    talkUnavailable: ["Preview only. Check speaker access and reload the dashboard.", "Tylko podgląd. Sprawdź dostęp do głośnika i odśwież panel."],
     talkback: ["Talkback API", "API rozmowy"],
     doorAudio: ["Doorbell audio", "Dźwięk z dzwonka"],
     secureContext: ["Secure context", "Bezpieczny kontekst"],
@@ -254,19 +265,20 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     unchecked: ["Not tested", "Nie sprawdzono"],
     available: ["Available", "Dostępny"],
     secureOk: ["Yes", "Tak"],
-    pairOk: ["G4 Doorbell Pro PoE · HA access verified", "G4 Doorbell Pro PoE · HA potwierdził dostęp"],
-    unauthorized: ["Ask for camera view and speaker control in HA.", "Poproś o podgląd kamery i sterowanie głośnikiem w HA."],
-    invalidPair: ["Select the main camera and speaker of the same G4 Doorbell Pro PoE.", "Wybierz główną kamerę i głośnik jednego G4 Doorbell Pro PoE."],
+    pairOk: ["Camera · HA access verified", "Kamera · HA potwierdził dostęp"],
+    unauthorized: ["Check camera access and, if paired, speaker control in HA.", "Sprawdź w HA dostęp do kamery i sterowanie głośnikiem, jeśli go wybrano."],
+    invalidPair: ["Select a Protect camera and, optionally, a speaker on the same device.", "Wybierz kamerę Protect i opcjonalnie głośnik tego samego urządzenia."],
     protectUnavailable: ["Set up UniFi Protect in HA and wait for it to load.", "Skonfiguruj UniFi Protect w HA i poczekaj na załadowanie."],
-    deviceUnavailable: ["Check that both the camera and speaker are online in HA.", "Sprawdź, czy kamera i głośnik są dostępne w HA."],
+    deviceUnavailable: ["Check that the camera is online in HA.", "Sprawdź, czy kamera jest dostępna w HA."],
     apiUnavailable: ["Check the Protect API key and camera access.", "Sprawdź klucz API Protect i dostęp do kamery."],
-    noTalkback: ["Talkback API missing. Check the HA and Protect versions.", "Brak API rozmowy. Sprawdź wersje HA i Protect."],
+    noTalkback: ["Talkback API missing. Check camera access and the HA and Protect versions.", "Brak API rozmowy. Sprawdź dostęp do kamery oraz wersje HA i Protect."],
     legacy: ["More checks will be available after the next planned HA restart.", "Dodatkowe testy będą dostępne po najbliższym planowanym restarcie HA."],
     needHttps: ["Open HA over HTTPS to use the microphone.", "Otwórz HA przez HTTPS, aby korzystać z mikrofonu."],
     noCapture: ["Use a browser with microphone support.", "Użyj przeglądarki obsługującej mikrofon."],
     noCodec: ["Update your browser or WebView for WebCodecs Opus.", "Zaktualizuj przeglądarkę lub WebView, aby korzystać z WebCodecs Opus."],
     rtcFix: ["Wait for HA to start. Check go2rtc and the Protect stream, then reconnect.", "Poczekaj na start HA. Sprawdź go2rtc i strumień Protect, a potem ponów połączenie."],
     noTrack: ["No audio track. Check the main stream and microphone in Protect.", "Brak ścieżki audio. Sprawdź główny strumień i mikrofon w Protect."],
+    noDoorMic: ["No audio track. Protect reports no camera microphone.", "Brak ścieżki audio. Protect nie zgłasza mikrofonu kamery."],
     track: ["Audio track present", "Jest ścieżka audio"],
     receiving: ["Receiving audio packets", "Odbieram pakiety audio"],
     quiet: ["Track present, no recent packets", "Jest ścieżka, brak nowych pakietów"],
@@ -276,7 +288,8 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     sendUntested: ["Only tested during a call", "Test tylko podczas rozmowy"],
     forwarded: ["HA sent packets. Confirm sound with the visitor.", "HA wysłał pakiety. Sprawdź z gościem, czy Cię słyszy."],
     talkbackFailed: ["Check talkback access in Protect and the local route to UDP 7004.", "Sprawdź uprawnienia do rozmowy w Protect i trasę w sieci lokalnej do UDP 7004."],
-    ready: ["Tap Talk to answer. The microphone test stays local.", "Wybierz Rozmawiaj, żeby odebrać. Test mikrofonu działa lokalnie."],
+    unsupportedSession: ["Unsupported Protect session. Talk requires Opus over RTP on local UDP port 7004.", "Nieobsługiwana sesja Protect. Rozmowa wymaga Opus przez RTP na lokalnym porcie UDP 7004."],
+    ready: ["Tap Talk to speak. The microphone test stays local.", "Dotknij „Rozmawiaj”, żeby mówić. Test mikrofonu działa lokalnie."],
     unavailable: ["Check the UniFi Doorbell integration and permissions.", "Sprawdź integrację UniFi Doorbell i uprawnienia."],
     cameraConnecting: ["Connecting to camera…", "Łączenie z kamerą…"],
     live: ["Live · WebRTC", "Na żywo · WebRTC"],
@@ -465,7 +478,8 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
 
     t(key) { return labels[key][this.language || 0]; }
     txt(id, value) { this.el("#" + id).textContent = value; }
-    info(value, error = false) {
+    info(value = "", error = false) {
+      if (this.run) this.run.hasMessage = !!value;
       this.txt("info", value);
       this.el("#info").classList.toggle("error", error);
     }
@@ -500,7 +514,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
 
     callText(call) {
       if (call.state === "tabletTest") return this.t("tabletTest");
-      if (call.state === "ringing") return this.t("ring");
+      if (call.state === "ringing") return this.t(this.run?.talkIssue ? "previewRing" : "ring");
       if (call.state === "connecting") return this.t("connecting");
       if (call.state !== "active") return this.t("idle");
       if (call.name) return this.t("activeCall") + " · " + call.name;
@@ -635,7 +649,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     launch() {
       if (!this.config || !this.h || this.h.connected === false || !this.isConnected || document.hidden || this.run) return;
       const run = this.run = {};
-      this.info(this.t("intro"));
+      this.info();
       this.txt("micstate", this.t("off"));
       this.buttons();
       this.txt("live", this.t("cameraConnecting"));
@@ -681,7 +695,13 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       run.camera = status.camera;
       run.talkback = status.talkback_api;
       run.version = status.version;
-      if (!status.ready && run.talkback !== false) run.problem = "unavailable";
+      run.capabilities = status.capabilities;
+      if (run.capabilities) {
+        // API presence alone does not establish a usable speaker or session.
+        if (!run.capabilities.speaker) run.talkIssue = "noSpeaker";
+        else if (run.talkback === false) run.talkIssue = "noTalkback";
+        else if (!run.capabilities.talkback || !status.ready) run.talkIssue = "talkUnavailable";
+      } else if (!status.ready && run.talkback !== false) run.problem = "unavailable";
       if (status.call) {
         this.setCall(status.call);
         this.watchCalls(run);
@@ -697,7 +717,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       } catch {}
       if (this.run !== run) return;
       run.opus = supported;
-      this.capable = !!(window.isSecureContext && this.hasCapture && supported);
+      this.capable = !!(window.isSecureContext && this.hasCapture && supported && !run.talkIssue);
       this.ready = this.capable && status.ready === true && run.talkback !== false;
       this.buttons();
     }
@@ -853,6 +873,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     }
 
     listen(enabled) {
+      if (enabled && !this.hasAudio) return;
       this.video.muted = !enabled;
       if (enabled) this.video.play().catch(() => {
         this.video.muted = true;
@@ -882,12 +903,20 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       const pending = this.run && !run.problem ? "connecting" : "unchecked";
       const browser = !window.isSecureContext ? "needHttps" : !this.hasCapture ? "noCapture" :
         run.opus === false ? "noCodec" : null;
-      const media = run.rtcFailed ? "rtcFix" : this.rx?.live && !this.hasAudio ? "noTrack" : null;
-      const issue = run.problem || (run.talkback === false ? "noTalkback" : null) || browser || media;
+      const caps = run.capabilities;
+      const missingAudio = caps?.microphone === false ? "noDoorMic" : "noTrack";
+      const media = run.rtcFailed ? "rtcFix" : this.rx?.live && !this.hasAudio ? missingAudio : null;
+      const issue = run.problem || run.talkIssue || (run.talkback === false ? "noTalkback" : null) || browser || media;
       const hint = this.occupied && !this.mic ? "busy" : issue ||
         (run.input === "denied" ? "denied" : this.ready && this.rx?.live ? "ready" : "checking");
-      this.txt("support", this.tabletSession && hint === "ready" ? "" : this.t(hint));
+      this.txt("support", (this.tabletSession || this.mic) && hint === "ready" ? "" : this.t(hint));
       show("Protect", run.problem || (run.camera ? "pairOk" : pending), run.problem ? "warn" : run.camera ? "ok" : "");
+      for (const [field, present, label, missing] of [
+        ["Ring", caps?.ring, "detected", "manual"], ["Speaker", caps?.speaker, "available", "checkSpeaker"],
+      ]) {
+        if (present == null) show(field, "unchecked");
+        else show(field, present ? label : missing, present ? "ok" : "warn");
+      }
       if (run.talkback === true) show("Api", "available", "ok");
       else if (run.talkback === false) show("Api", "noTalkback", "warn");
       else show("Api", "unchecked");
@@ -896,15 +925,16 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       if (run.rtcFailed) show("Video", "rtcFix", "warn");
       else if (this.rx?.live) show("Video", "live", "ok");
       else show("Video", pending);
-      if (!this.hasAudio) show("Audio", this.rx?.live ? "noTrack" : "unchecked", this.rx?.live ? "warn" : "");
+      if (!this.hasAudio) show("Audio", this.rx?.live ? missingAudio : "unchecked", this.rx?.live ? "warn" : "");
       else if (this.rx.receiving === true) show("Audio", "receiving", "ok");
       else show("Audio", this.rx.receiving === false ? "quiet" : "track");
       show("Secure", window.isSecureContext ? "secureOk" : "needHttps", window.isSecureContext ? "ok" : "warn");
       if (!window.isSecureContext || run.opus == null) show("Codec", "unchecked");
       else show("Codec", run.opus ? "available" : "noCodec", run.opus ? "ok" : "warn");
-      const input = run.input || (this.hasCapture || !window.isSecureContext ? "micUntested" : "noCapture");
-      show("Mic", input, input === "micOk" ? "ok" : ["micUntested", "checking"].includes(input) ? "" : "warn");
-      show("Send", run.output || "sendUntested", run.output === "forwarded" ? "ok" : run.output ? "warn" : "");
+      const input = run.input || (run.talkIssue || browser ? "unchecked" : "micUntested");
+      show("Mic", input, input === "micOk" ? "ok" : ["micUntested", "checking", "unchecked"].includes(input) ? "" : "warn");
+      const output = run.output || run.talkIssue;
+      show("Send", output || "sendUntested", output === "forwarded" ? "ok" : output ? "warn" : "");
       return issue;
     }
 
@@ -923,6 +953,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
 
     buttons() {
       const audio = this.hasAudio;
+      if (!audio) this.video.muted = true;
       const talking = !!this.mic && !this.mic.test;
       const testing = !!this.mic?.test;
       const button = (id, label, icon, disabled) => {
@@ -938,6 +969,10 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       this.el("#call").classList.toggle("end", talking);
       const issue = this.diagnostics();
       this.answerPrompt(issue);
+      if (this.run && !this.run.hasMessage) {
+        const intro = this.ready && !this.tabletTest ? "intro" : "listenOnly";
+        this.txt("info", this.rx?.live && audio && !this.occupied ? this.t(intro) : "");
+      }
       button("test", testing ? "stopTest" : "test", "waveform", talking || !this.capable);
     }
 
@@ -956,7 +991,13 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       const error = key => {
         if (!current()) return;
         if (key === "denied") run.input = "denied";
-        else if (key === "sendFailed" || key === "talkbackFailed" || (key === "noAudio" && m.encoded)) {
+        else if (key === "unsupportedSession" || key === "talkUnavailable") {
+          // Keep the live stream and gate available, but don't retry an
+          // incompatible session until a new connection checks capabilities.
+          run.talkIssue = key;
+          this.ready = this.capable = false;
+          this.renderCalls();
+        } else if (key === "sendFailed" || key === "talkbackFailed" || (key === "noAudio" && m.encoded)) {
           run.output = "talkbackFailed";
         } else if (!["busy", "changed"].includes(key)) run.input = "micFailed";
         this.stopMic(this.t(key), true);
@@ -1066,6 +1107,8 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       } catch (e) {
         if (e.code === "camera_changed") error("changed");
         else if (e.code === "busy") error("busy");
+        else if (m.requested && e.code === "unsupported") error("unsupportedSession");
+        else if (m.requested && e.code === "api_unavailable") error("talkUnavailable");
         else if (m.requested && !m.session) error("talkbackFailed");
         else error(e.name === "NotAllowedError" ? "denied" : "startFailed");
       }
@@ -1128,7 +1171,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       this.txt("micstate", this.t("off"));
       this.el("#mic").setAttribute("icon", "mdi:microphone-off");
       this.el("#level").style.width = "0%";
-      this.info(message || this.t(m.test ? "testStopped" : "intro"), error);
+      this.info(message || (m.test ? this.t("testStopped") : ""), error);
       this.buttons();
     }
   }

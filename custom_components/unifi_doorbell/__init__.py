@@ -23,7 +23,8 @@ from .const import DOMAIN, MAX_DURATION, VERSION
 from .notifications import DoorbellNotifications
 from .tablet import TEST_SECONDS, TabletPanel
 from .targets import (
-    PROTECT, TargetUnavailable, resolve_entities, resolve_target, supports_talkback,
+    TargetUnavailable, camera_capabilities, is_ring_entity, resolve_entities,
+    resolve_preview, supports_talkback,
 )
 from .transport import Sender
 
@@ -65,9 +66,7 @@ def _watch_rings(hass, bridge):
             return
         entity = er.async_get(hass).async_get(state.entity_id)
         pair = resolve_entities(hass, bridge.data)
-        if (entity and pair and entity.platform == PROTECT and not entity.disabled
-                and entity.device_id == pair[0].device_id
-                and entity.config_entry_id == pair[0].config_entry_id):
+        if entity and pair and is_ring_entity(hass, pair[0], entity):
             bridge.calls.ring(state.attributes.get("event_id") or state.state)
 
     return async_track_state_change_filtered(
@@ -75,12 +74,17 @@ def _watch_rings(hass, bridge):
     ).async_remove
 
 
+def _entity_ids(pair):
+    camera, speaker = pair
+    return camera.entity_id, speaker.entity_id if speaker else None
+
+
 def _permitted(conn, camera, speaker) -> bool:
     user = conn.user
     return bool(
         user and user.is_active
         and user.permissions.check_entity(camera, POLICY_READ)
-        and user.permissions.check_entity(speaker, POLICY_CONTROL)
+        and (speaker is None or user.permissions.check_entity(speaker, POLICY_CONTROL))
     )
 
 
@@ -187,24 +191,27 @@ async def async_unload_entry(hass, entry):
     return True
 
 
-def _ready(hass, conn, msg):
+def _ready(hass, conn, msg, *, require_talk=False):
     bridge = hass.data.get(DOMAIN)
     pair = resolve_entities(hass, bridge.data) if bridge else None
     if not pair:
         conn.send_error(msg["id"], "invalid_pair" if bridge else "unavailable",
                         "Check the configured doorbell pair.")
         return None
-    camera, speaker = pair
-    ids = camera.entity_id, speaker.entity_id
+    ids = _entity_ids(pair)
     if not _permitted(conn, *ids):
         conn.send_error(msg["id"], "unauthorized", "Doorbell access denied.")
         return None
     try:
-        target = resolve_target(hass, camera, speaker)
+        api, public = resolve_preview(hass, pair[0])
     except TargetUnavailable as err:
         conn.send_error(msg["id"], str(err), "Check the UniFi Protect integration.")
         return None
-    return bridge, ids, target
+    capabilities = camera_capabilities(hass, *pair, api, public)
+    if require_talk and not capabilities["talkback"]:
+        conn.send_error(msg["id"], "api_unavailable", "Protect talkback is unavailable.")
+        return None
+    return bridge, ids, (api, public.id if public else None), capabilities
 
 
 @ws.websocket_command({vol.Required("type"): f"{DOMAIN}/tablet_test"})
@@ -234,7 +241,7 @@ async def tablet_return(hass, conn, msg):
     """Dismiss the current visit. Clients cannot supply a URL or device."""
     bridge = hass.data.get(DOMAIN)
     pair = resolve_entities(hass, bridge.data) if bridge else None
-    if not pair or not _permitted(conn, pair[0].entity_id, pair[1].entity_id):
+    if not pair or not _permitted(conn, *_entity_ids(pair)):
         conn.send_error(msg["id"], "unauthorized", "Doorbell access denied.")
         return
     returned = await bridge.tablet.async_return(msg["session"])
@@ -246,10 +253,10 @@ async def tablet_return(hass, conn, msg):
 def status(hass, conn, msg):
     """Resolve the camera without opening the microphone or a Protect session."""
     if result := _ready(hass, conn, msg):
-        bridge, (camera, _speaker), (api, _) = result
-        available = supports_talkback(api)
+        bridge, (camera, _speaker), (api, _), capabilities = result
         conn.send_result(msg["id"], {
-            "ready": available, "talkback_api": available,
+            "ready": capabilities["talkback"], "talkback_api": supports_talkback(api),
+            "capabilities": capabilities,
             "camera": camera, "version": VERSION,
             "call": bridge.calls.snapshot(),
         })
@@ -270,7 +277,7 @@ def subscribe(hass, conn, msg):
         if not bridge or configured != bridge.data:
             return
         pair = resolve_entities(hass, bridge.data)
-        if pair and _permitted(conn, pair[0].entity_id, pair[1].entity_id):
+        if pair and _permitted(conn, *_entity_ids(pair)):
             conn.send_event(key, bridge.calls.snapshot())
 
     conn.subscriptions[key] = async_dispatcher_connect(hass, CALL_CHANGED, publish)
@@ -286,16 +293,13 @@ def subscribe(hass, conn, msg):
 @ws.async_response
 async def start(hass, conn, msg):
     """Only allow transmission to the currently displayed, configured doorbell."""
-    if not (result := _ready(hass, conn, msg)):
+    if not (result := _ready(hass, conn, msg, require_talk=True)):
         return
-    bridge, ids, target = result
+    bridge, ids, target, _ = result
     if msg["camera"] != ids[0]:
         conn.send_error(msg["id"], "camera_changed", "Reload the dashboard.")
         return
     api, camera_id = target
-    if not supports_talkback(api):
-        conn.send_error(msg["id"], "api_unavailable", "Protect talkback is unavailable.")
-        return
     if bridge.owner is not None:
         conn.send_error(msg["id"], "busy", "Doorbell in use.")
         return
@@ -306,10 +310,10 @@ async def start(hass, conn, msg):
         if not bridge.owns(conn, token):
             conn.send_error(msg["id"], "expired", "Session expired.")
             return
-        current = _ready(hass, conn, msg)
+        current = _ready(hass, conn, msg, require_talk=True)
         if not current:
             return
-        if current != result:
+        if current[:3] != result[:3]:
             conn.send_error(msg["id"], "camera_changed", "Doorbell changed during setup.")
             return
         now = asyncio.get_running_loop().time()
@@ -332,7 +336,7 @@ def _owned(hass, conn, msg):
     bridge = hass.data.get(DOMAIN)
     if bridge and bridge.owns(conn, msg["session"]) and bridge.sender:
         pair = resolve_entities(hass, bridge.data)
-        if (pair and (pair[0].entity_id, pair[1].entity_id) == bridge.entities
+        if (pair and pair[1] and _entity_ids(pair) == bridge.entities
                 and _permitted(conn, *bridge.entities)):
             return bridge
         bridge.close()

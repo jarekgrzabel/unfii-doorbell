@@ -31,11 +31,11 @@ from .targets import (
     CAMERA_ID,
     PROTECT,
     SPEAKER_ID,
-    SUPPORTED_MODELS,
     TargetUnavailable,
+    camera_capabilities,
+    is_speaker,
     resolve_entities,
-    resolve_target,
-    supports_talkback,
+    resolve_preview,
 )
 
 if TYPE_CHECKING:
@@ -43,8 +43,8 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 
-def _choices(hass: HomeAssistant) -> dict[str, list[str]]:
-    """Offer only enabled entities from supported devices with both roles."""
+def _cameras(hass: HomeAssistant) -> list[str]:
+    """Offer enabled Protect cameras, including devices without speakers."""
     entries = hass.config_entries.async_entries(PROTECT)
     if not entries:
         raise TargetUnavailable("protect_missing")
@@ -53,42 +53,25 @@ def _choices(hass: HomeAssistant) -> dict[str, list[str]]:
         raise TargetUnavailable("protect_unavailable")
 
     registry, devices = er.async_get(hass), dr.async_get(hass)
-    choices: dict[str, list[str]] = {"camera": [], "media_player": []}
-    found_device = False
-    for entry in loaded:
-        by_device: dict[str, dict[str, list[str]]] = {}
-        for entity in er.async_entries_for_config_entry(registry, entry.entry_id):
-            domain = entity.entity_id.partition(".")[0]
-            if entity.platform != PROTECT or not entity.device_id or domain not in choices:
-                continue
-            device = devices.async_get(entity.device_id)
-            if not device or device.model not in SUPPORTED_MODELS:
-                continue
-            found_device = True
-            if not entity.disabled:
-                by_device.setdefault(entity.device_id, {}).setdefault(domain, []).append(
-                    entity.entity_id
-                )
-        for pair in by_device.values():
-            if pair.keys() == choices.keys():
-                for domain, entities in pair.items():
-                    choices[domain].extend(entities)
-
-    if not choices["camera"]:
-        raise TargetUnavailable("entities_missing" if found_device else "unsupported_device")
+    choices = sorted(
+        entity.entity_id
+        for entry in loaded
+        for entity in er.async_entries_for_config_entry(registry, entry.entry_id)
+        if entity.platform == PROTECT
+        and entity.entity_id.startswith("camera.")
+        and not entity.disabled
+        and entity.device_id
+        and devices.async_get(entity.device_id)
+    )
+    if not choices:
+        raise TargetUnavailable("entities_missing")
     return choices
 
 
-def _schema(choices: dict[str, list[str]]) -> probatio.Schema:
-    return probatio.Schema({
-        probatio.Required(role): EntitySelector(
-            EntitySelectorConfig(
-                filter={"domain": domain, "integration": PROTECT},
-                include_entities=choices[domain],
-            )
-        )
-        for role, domain in (("camera", "camera"), ("speaker", "media_player"))
-    })
+def _selector(domain: str, choices: list[str]) -> EntitySelector:
+    return EntitySelector(EntitySelectorConfig(
+        filter={"domain": domain, "integration": PROTECT}, include_entities=choices,
+    ))
 
 
 def _has_webrtc(hass: HomeAssistant, entity_id: str) -> bool:
@@ -101,7 +84,7 @@ def _has_webrtc(hass: HomeAssistant, entity_id: str) -> bool:
 
 
 class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
-    """Select or replace the camera and speaker as a pair."""
+    """Select the camera first so only its own speakers can be offered."""
 
     VERSION = 1
 
@@ -117,53 +100,106 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
         """Create a single intercom."""
         if self._async_current_entries():
             return self.async_abort(reason="single_instance_allowed")
-        return self._select_pair(user_input)
+        return self._select_camera(user_input)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, str] | None = None
     ) -> ConfigFlowResult:
         """Allow replacing the configured pair without deleting the integration."""
-        return self._select_pair(user_input, self._get_reconfigure_entry())
+        return self._select_camera(user_input, self._get_reconfigure_entry())
 
-    def _select_pair(
+    def _select_camera(
         self, user_input: dict[str, str] | None, entry: ConfigEntry | None = None
     ) -> ConfigFlowResult:
         try:
-            choices = _choices(self.hass)
+            choices = _cameras(self.hass)
         except TargetUnavailable as err:
             return self.async_abort(reason=str(err))
 
         errors: dict[str, str] = {}
         suggestions = user_input
         if user_input is not None:
-            registry = er.async_get(self.hass)
-            camera = registry.async_get(user_input["camera"])
-            speaker = registry.async_get(user_input["speaker"])
-            if camera and speaker:
-                self._doorbell_pair = {CAMERA_ID: camera.id, SPEAKER_ID: speaker.id}
+            camera = er.async_get(self.hass).async_get(user_input["camera"])
+            if camera and camera.entity_id in choices:
+                # data_updates merges on reconfiguration, so explicitly clear a
+                # previous speaker unless the user selects one on the next step.
+                self._doorbell_pair = {CAMERA_ID: camera.id, SPEAKER_ID: ""}
                 self._doorbell_entry = entry
                 try:
-                    return self._validate_pair()
+                    return self._speaker_form()
                 except TargetUnavailable as err:
                     errors["base"] = str(err)
             else:
                 errors["base"] = "invalid_pair"
-        elif entry is not None and (pair := resolve_entities(self.hass, entry.data)):
-            suggestions = {"camera": pair[0].entity_id, "speaker": pair[1].entity_id}
+        elif entry is not None and (pair := resolve_entities(self.hass, {**entry.data, SPEAKER_ID: ""})):
+            suggestions = {"camera": pair[0].entity_id}
 
+        schema = probatio.Schema({probatio.Required("camera"): _selector("camera", choices)})
         return self.async_show_form(
             step_id="user" if entry is None else "reconfigure",
-            data_schema=self.add_suggested_values_to_schema(_schema(choices), suggestions),
+            data_schema=self.add_suggested_values_to_schema(schema, suggestions),
             errors=errors,
         )
+
+    def _speaker_form(self) -> ConfigFlowResult:
+        """Report cached capabilities without opening a stream or talkback session."""
+        if not (pair := resolve_entities(self.hass, self._doorbell_pair)):
+            raise TargetUnavailable("invalid_pair")
+        camera, _ = pair
+        api, public = resolve_preview(self.hass, camera)
+        speakers = [
+            entity
+            for entity in er.async_entries_for_device(er.async_get(self.hass), camera.device_id)
+            if is_speaker(camera, entity)
+        ]
+        # Keep the original UUIDs. A reused entity name must never redirect voice.
+        self._speaker_ids = {speaker.entity_id: speaker.id for speaker in speakers}
+        fields = {}
+        suggestions = {}
+        if speakers:
+            fields[probatio.Optional("speaker")] = _selector("media_player", sorted(self._speaker_ids))
+            entry = self._doorbell_entry
+            if entry and entry.data.get(CAMERA_ID) == camera.id:
+                for speaker in speakers:
+                    if speaker.id == entry.data.get(SPEAKER_ID):
+                        suggestions["speaker"] = speaker.entity_id
+
+        caps = [
+            camera_capabilities(self.hass, camera, speaker, api, public)
+            for speaker in speakers or [None]
+        ]
+        marks = {True: "✓", False: "–", None: "?"}
+        return self.async_show_form(
+            step_id="speaker",
+            data_schema=self.add_suggested_values_to_schema(probatio.Schema(fields), suggestions),
+            description_placeholders={
+                "webrtc": marks[_has_webrtc(self.hass, camera.entity_id)],
+                "ring": marks[caps[0]["ring"]],
+                "microphone": marks[caps[0]["microphone"]],
+                "talkback": marks[any(cap["talkback"] for cap in caps)],
+            },
+        )
+
+    async def async_step_speaker(
+        self, user_input: dict[str, str] | None = None
+    ) -> ConfigFlowResult:
+        """An empty selection saves a camera without permission to send audio."""
+        try:
+            if user_input is None:
+                return self._speaker_form()
+            speaker = user_input.get("speaker")
+            if speaker and speaker not in self._speaker_ids:
+                raise TargetUnavailable("invalid_pair")
+            self._doorbell_pair[SPEAKER_ID] = self._speaker_ids[speaker] if speaker else ""
+            return self._validate_pair()
+        except TargetUnavailable as err:
+            return self.async_abort(reason=str(err))
 
     def _validate_pair(self, *, allow_preview: bool = False) -> ConfigFlowResult:
         """Revalidate the original UUIDs after a warning or entity rename."""
         if not (pair := resolve_entities(self.hass, self._doorbell_pair)):
             raise TargetUnavailable("invalid_pair")
-        api, _ = resolve_target(self.hass, *pair)
-        if not supports_talkback(api):
-            raise TargetUnavailable("talkback_missing")
+        resolve_preview(self.hass, pair[0])
         if not allow_preview and not _has_webrtc(self.hass, pair[0].entity_id):
             return self.async_show_form(
                 step_id="stream",
