@@ -26,6 +26,7 @@ from homeassistant.helpers.selector import (
 
 from .const import DOMAIN
 from .notifications import valid_dashboard_path
+from .preload import PRELOAD, async_get_preload, async_set_preload
 from .tablet import resolve_tablet, valid_origin
 from .targets import (
     CAMERA_ID,
@@ -100,15 +101,15 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
         """Create a single intercom."""
         if self._async_current_entries():
             return self.async_abort(reason="single_instance_allowed")
-        return self._select_camera(user_input)
+        return await self._select_camera(user_input)
 
     async def async_step_reconfigure(
         self, user_input: dict[str, str] | None = None
     ) -> ConfigFlowResult:
         """Allow replacing the configured pair without deleting the integration."""
-        return self._select_camera(user_input, self._get_reconfigure_entry())
+        return await self._select_camera(user_input, self._get_reconfigure_entry())
 
-    def _select_camera(
+    async def _select_camera(
         self, user_input: dict[str, str] | None, entry: ConfigEntry | None = None
     ) -> ConfigFlowResult:
         try:
@@ -126,7 +127,7 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                 self._doorbell_pair = {CAMERA_ID: camera.id, SPEAKER_ID: ""}
                 self._doorbell_entry = entry
                 try:
-                    return self._speaker_form()
+                    return await self._speaker_form()
                 except TargetUnavailable as err:
                     errors["base"] = str(err)
             else:
@@ -141,7 +142,7 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
             errors=errors,
         )
 
-    def _speaker_form(self) -> ConfigFlowResult:
+    async def _speaker_form(self) -> ConfigFlowResult:
         """Report cached capabilities without opening a stream or talkback session."""
         if not (pair := resolve_entities(self.hass, self._doorbell_pair)):
             raise TargetUnavailable("invalid_pair")
@@ -156,13 +157,22 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
         self._speaker_ids = {speaker.entity_id: speaker.id for speaker in speakers}
         fields = {}
         suggestions = {}
+        entry = self._doorbell_entry
+        same_camera = entry is not None and entry.data.get(CAMERA_ID) == camera.id
         if speakers:
             fields[probatio.Optional("speaker")] = _selector("media_player", sorted(self._speaker_ids))
-            entry = self._doorbell_entry
-            if entry and entry.data.get(CAMERA_ID) == camera.id:
+            if same_camera:
                 for speaker in speakers:
                     if speaker.id == entry.data.get(SPEAKER_ID):
                         suggestions["speaker"] = speaker.entity_id
+
+        # A new selection offers to enable preload. Declining must never turn
+        # off an existing shared stream. An existing selection is editable.
+        self._preload_initial = await async_get_preload(self.hass, camera.id) if same_camera else False
+        self._preload_change = None
+        if self._preload_initial is not None:
+            default = self._preload_initial if same_camera else True
+            fields[probatio.Required(PRELOAD, default=default)] = BooleanSelector()
 
         caps = [
             camera_capabilities(self.hass, camera, speaker, api, public)
@@ -181,21 +191,27 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_speaker(
-        self, user_input: dict[str, str] | None = None
+        self, user_input: dict[str, Any] | None = None
     ) -> ConfigFlowResult:
         """An empty selection saves a camera without permission to send audio."""
         try:
             if user_input is None:
-                return self._speaker_form()
+                return await self._speaker_form()
             speaker = user_input.get("speaker")
             if speaker and speaker not in self._speaker_ids:
                 raise TargetUnavailable("invalid_pair")
             self._doorbell_pair[SPEAKER_ID] = self._speaker_ids[speaker] if speaker else ""
-            return self._validate_pair()
+            requested = user_input.get(PRELOAD)
+            self._preload_change = (
+                requested
+                if self._preload_initial is not None and requested != self._preload_initial
+                else None
+            )
+            return await self._validate_pair()
         except TargetUnavailable as err:
             return self.async_abort(reason=str(err))
 
-    def _validate_pair(self, *, allow_preview: bool = False) -> ConfigFlowResult:
+    async def _validate_pair(self, *, allow_preview: bool = False) -> ConfigFlowResult:
         """Revalidate the original UUIDs after a warning or entity rename."""
         if not (pair := resolve_entities(self.hass, self._doorbell_pair)):
             raise TargetUnavailable("invalid_pair")
@@ -207,26 +223,44 @@ class UniFiDoorbellConfigFlow(ConfigFlow, domain=DOMAIN):
                     probatio.Optional("allow_preview", default=False): BooleanSelector(),
                 }),
             )
+        if self._doorbell_entry is None and self._async_current_entries():
+            return self.async_abort(reason="single_instance_allowed")
+        if self._preload_change is not None:
+            if not await async_set_preload(self.hass, pair[0].id, self._preload_change):
+                return self.async_show_form(step_id="preload_failed", data_schema=probatio.Schema({}))
         if self._doorbell_entry is not None:
             return self.async_update_reload_and_abort(
                 self._doorbell_entry, data_updates=self._doorbell_pair, reload_even_if_entry_is_unchanged=False
             )
-        if self._async_current_entries():
-            return self.async_abort(reason="single_instance_allowed")
         return self.async_create_entry(title="UniFi Doorbell", data=self._doorbell_pair)
+
+    async def async_step_preload_failed(
+        self, user_input: dict[str, Any] | None = None
+    ) -> ConfigFlowResult:
+        """Allow setup to finish even if HA could not confirm the preference."""
+        if user_input is None:
+            return self.async_show_form(step_id="preload_failed", data_schema=probatio.Schema({}))
+        self._preload_change = None
+        try:
+            return await self._validate_pair(allow_preview=True)
+        except TargetUnavailable as err:
+            return self.async_abort(reason=str(err))
 
     async def async_step_stream(
         self, user_input: dict[str, bool] | None = None
     ) -> ConfigFlowResult:
         """Retry discovery or let the user finish before WebRTC becomes available."""
         try:
-            return self._validate_pair(allow_preview=(user_input or {}).get("allow_preview", False))
+            return await self._validate_pair(allow_preview=(user_input or {}).get("allow_preview", False))
         except TargetUnavailable as err:
             return self.async_abort(reason=str(err))
 
 
 class DoorbellOptionsFlow(OptionsFlow):
-    """Choose Companion App notifications and an optional Fully Kiosk tablet."""
+    """Configure video startup, Companion App notifications and Fully Kiosk."""
+
+    _camera_id: str | None = None
+    _preload_initial: bool | None = None
 
     async def async_step_init(
         self, user_input: dict[str, Any] | None = None
@@ -238,6 +272,9 @@ class DoorbellOptionsFlow(OptionsFlow):
         )
         language = "pl" if self.hass.config.language == "pl" else "en"
         errors: dict[str, str] = {}
+        if user_input is None:
+            self._camera_id = self.config_entry.data.get(CAMERA_ID)
+            self._preload_initial = await async_get_preload(self.hass, self._camera_id) if self._camera_id else None
         values = self.config_entry.options if user_input is None else user_input
         selected = list(dict.fromkeys(values.get("notify_services", [])))
         available = [name for name in selected if name in services]
@@ -257,6 +294,12 @@ class DoorbellOptionsFlow(OptionsFlow):
                     errors["tablet_origin"] = "invalid_tablet_origin"
                 if resolve_tablet(self.hass, tablet) is None:
                     errors["tablet_id"] = "tablet_unavailable"
+            requested = user_input.get(PRELOAD)
+            if (not errors and self._preload_initial is not None and requested is not None
+                    and requested != self._preload_initial):
+                if (self._camera_id != self.config_entry.data.get(CAMERA_ID)
+                        or not await async_set_preload(self.hass, self._camera_id, requested)):
+                    errors[PRELOAD] = "preload_failed"
             if not errors:
                 options = {
                     "notify_services": selected,
@@ -269,7 +312,11 @@ class DoorbellOptionsFlow(OptionsFlow):
                     options.update(tablet_id=tablet, tablet_origin=origin)
                 return self.async_create_entry(data=options)
 
+        fields = {}
+        if self._preload_initial is not None:
+            fields[probatio.Required(PRELOAD, default=self._preload_initial)] = BooleanSelector()
         schema = probatio.Schema({
+            **fields,
             probatio.Optional("notify_services", default=list): SelectSelector(
                 SelectSelectorConfig(options=services, multiple=True, mode=SelectSelectorMode.LIST)
             ),

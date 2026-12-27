@@ -53,7 +53,13 @@ class PackageTests(unittest.TestCase):
             self.assertEqual(set(en["config"]["step"][step]["data"]), {"camera"})
         for language in (en, pl):
             step = language["config"]["step"]["speaker"]
-            self.assertEqual(set(step["data"]), {"speaker"})
+            self.assertEqual(set(step["data"]), {"speaker", "preload_stream"})
+            options = language["options"]["step"]["init"]
+            self.assertEqual(options["data"]["preload_stream"], step["data"]["preload_stream"])
+            for form in (step, options):
+                self.assertTrue(form["data_description"]["preload_stream"])
+            self.assertTrue(language["config"]["step"]["preload_failed"]["description"])
+            self.assertTrue(language["options"]["error"]["preload_failed"])
             for name in ("webrtc", "ring", "microphone", "talkback"):
                 self.assertIn("{" + name + "}", step["description"])
             self.assertNotIn("G4 Doorbell", str(language["config"]))

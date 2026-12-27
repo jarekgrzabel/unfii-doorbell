@@ -195,6 +195,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
         <div><dt data-label="speaker"></dt><dd id="diagSpeaker"></dd></div>
         <div><dt data-label="talkback"></dt><dd id="diagApi"></dd></div>
         <div><dt>WebRTC</dt><dd id="diagVideo"></dd></div>
+        <div><dt data-label="preload"></dt><dd id="diagPreload"></dd></div>
         <div><dt data-label="rtcAnswer"></dt><dd id="diagAnswer"></dd></div>
         <div><dt data-label="firstFrame"></dt><dd id="diagFrame"></dd></div>
         <div><dt data-label="doorAudio"></dt><dd id="diagAudio"></dd></div>
@@ -299,6 +300,9 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     unavailable: ["Check the UniFi Doorbell integration and permissions.", "Sprawdź integrację UniFi Doorbell i uprawnienia."],
     cameraConnecting: ["Connecting to camera…", "Łączenie z kamerą…"],
     still: ["Snapshot · Connecting to live video…", "Zdjęcie · Łączenie z transmisją na żywo…"],
+    preload: ["Preload stream", "Wstępne ładowanie strumienia"],
+    preloadOn: ["On", "Włączone"],
+    preloadOff: ["Off", "Wyłączone"],
     rtcAnswer: ["WebRTC offer to answer", "Czas odpowiedzi WebRTC"],
     firstFrame: ["Card start to first video frame", "Od otwarcia karty do pierwszej klatki"],
     live: ["Live · WebRTC", "Na żywo · WebRTC"],
@@ -721,6 +725,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       }
       this.receive(run);
       this.startSnapshot(run);
+      this.readPreload(run);
       let supported = false;
       try {
         supported = !!(window.AudioData && window.AudioEncoder &&
@@ -731,6 +736,17 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       this.capable = !!(window.isSecureContext && this.hasCapture && supported && !run.talkIssue);
       this.ready = this.capable && status.ready === true && run.talkback !== false;
       this.buttons();
+    }
+
+    async readPreload(run) {
+      // The camera preference belongs to HA. Never infer it from startup
+      // time or wait for its response before connecting video and audio.
+      try {
+        const prefs = await this.h.callWS({ type: "camera/get_prefs", entity_id: run.camera });
+        if (this.run !== run || typeof prefs?.preload_stream !== "boolean") return;
+        run.preload = prefs.preload_stream;
+        this.diagnostics();
+      } catch { /* Missing access or command leaves only this row unavailable. */ }
     }
 
     async startSnapshot(run) {
@@ -955,7 +971,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       return !!this.rx?.stream?.getAudioTracks().some(track => track.readyState === "live");
     }
 
-    // Use only status, stream stats and user-initiated audio. Opening the panel
+    // Use read-only HA checks, stream stats and user-initiated audio. Opening the panel
     // cannot ask for microphone permission or start a Protect session.
     diagnostics() {
       const run = this.run || {};
@@ -989,6 +1005,9 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       if (run.rtcFailed) show("Video", "rtcFix", "warn");
       else if (this.rx?.live) show("Video", "live", "ok");
       else show("Video", pending);
+      if (run.preload === true) show("Preload", "preloadOn", "ok");
+      else if (run.preload === false) show("Preload", "preloadOff");
+      else show("Preload", "unknown");
       for (const [field, ms] of [["Answer", this.rx?.answerMs], ["Frame", this.rx?.firstFrameMs]]) {
         this.txt("diag" + field, Number.isFinite(ms) ? ms + " ms" : "—");
       }

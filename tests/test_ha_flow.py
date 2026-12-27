@@ -4,7 +4,7 @@ import asyncio
 from importlib.util import find_spec
 from types import SimpleNamespace
 import unittest
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 
 @unittest.skipUnless(find_spec("homeassistant"), "Requires Home Assistant Core")
@@ -51,6 +51,8 @@ class ConfigFlowTests(unittest.TestCase):
                                        return_value=SimpleNamespace(async_get=lambda _: self.device)))
         self.enterContext(patch.object(cf, "get_camera_from_entity_id",
                                        return_value=SimpleNamespace(camera_capabilities=self.caps)))
+        self.get_preload = self.enterContext(patch.object(cf, "async_get_preload", return_value=False))
+        self.set_preload = self.enterContext(patch.object(cf, "async_set_preload", return_value=True))
 
     def tearDown(self):
         self.api.create_talkback_session_public.assert_not_called()
@@ -71,11 +73,70 @@ class ConfigFlowTests(unittest.TestCase):
         self.assertEqual(form["step_id"], "user")
         self.assertEqual(form["data_schema"](self.camera), self.camera)
         speakers = self.select_camera()
-        self.assertEqual(speakers["data_schema"](self.speaker), self.speaker)
+        values = speakers["data_schema"](self.speaker)
+        self.assertEqual(values, {**self.speaker, "preload_stream": True})
         self.assertEqual(speakers["description_placeholders"]["webrtc"], "✓")
         self.assertEqual(speakers["description_placeholders"]["talkback"], "✓")
-        result = asyncio.run(self.flow.async_step_speaker(self.speaker))
+        self.set_preload.assert_not_awaited()
+        result = asyncio.run(self.flow.async_step_speaker(values))
+        self.set_preload.assert_awaited_once_with(self.flow.hass, self.data["camera_id"], True)
         self.assertEqual(result["data"], self.data)
+
+    def test_declining_preload_leaves_shared_camera_unchanged(self):
+        self.get_preload.return_value = True
+        form = self.select_camera()
+        values = form["data_schema"]({"preload_stream": False})
+        result = asyncio.run(self.flow.async_step_speaker(values))
+        self.assertEqual(result["data"], {**self.data, "speaker_id": ""})
+        self.set_preload.assert_not_awaited()
+
+    def test_preload_waits_for_final_confirmation_and_valid_camera(self):
+        self.caps.frontend_stream_types.clear()
+        values = self.select_camera()["data_schema"](self.speaker)
+        self.assertEqual(asyncio.run(self.flow.async_step_speaker(values))["step_id"], "stream")
+        self.assertEqual(asyncio.run(self.flow.async_step_stream({}))["step_id"], "stream")
+        self.set_preload.assert_not_awaited()
+        with patch.object(self.entities[0], "id", "replacement-uuid"):
+            result = asyncio.run(self.flow.async_step_stream({"allow_preview": True}))
+            self.assertEqual(result["reason"], "invalid_pair")
+        self.set_preload.assert_not_awaited()
+
+    def test_preload_preview_and_failed_save_revalidate_without_repeating_write(self):
+        self.caps.frontend_stream_types.clear()
+        self.set_preload.return_value = False
+        values = self.select_camera()["data_schema"]({})
+        self.assertEqual(asyncio.run(self.flow.async_step_speaker(values))["step_id"], "stream")
+        self.set_preload.assert_not_awaited()
+        warning = asyncio.run(self.flow.async_step_stream({"allow_preview": True}))
+        self.assertEqual(warning["step_id"], "preload_failed")
+        self.assertEqual(asyncio.run(self.flow.async_step_preload_failed())["step_id"], "preload_failed")
+        result = asyncio.run(self.flow.async_step_preload_failed(warning["data_schema"]({})))
+        self.assertEqual(result["data"], {**self.data, "speaker_id": ""})
+        self.set_preload.assert_awaited_once_with(self.flow.hass, self.data["camera_id"], True)
+
+    def test_another_entry_created_during_setup_prevents_preload(self):
+        values = self.select_camera()["data_schema"](self.speaker)
+        with patch.object(self.flow, "_async_current_entries", return_value=[self.entry]):
+            result = asyncio.run(self.flow.async_step_speaker(values))
+        self.assertEqual(result["reason"], "single_instance_allowed")
+        self.set_preload.assert_not_awaited()
+
+    def test_reconfigure_reads_existing_preference_and_allows_explicit_disable(self):
+        entry = SimpleNamespace(data=self.data)
+        self.get_preload.return_value = True
+        with (
+            patch.object(self.flow, "_get_reconfigure_entry", return_value=entry),
+            patch.object(self.flow, "async_update_reload_and_abort", return_value={}) as update,
+        ):
+            form = asyncio.run(self.flow.async_step_reconfigure(self.camera))
+            self.get_preload.assert_awaited_once_with(self.flow.hass, self.data["camera_id"])
+            self.assertTrue(form["data_schema"]({})["preload_stream"])
+            values = form["data_schema"]({**self.speaker, "preload_stream": False})
+            asyncio.run(self.flow.async_step_speaker(values))
+            self.set_preload.assert_awaited_once_with(self.flow.hass, self.data["camera_id"], False)
+            update.assert_called_once_with(
+                entry, data_updates=self.data, reload_even_if_entry_is_unchanged=False,
+            )
 
     def test_feature_flag_defaults_are_not_explicit_negatives(self):
         try:
@@ -113,7 +174,8 @@ class ConfigFlowTests(unittest.TestCase):
                             ("disabled", True), ("platform", "other")):
             with self.subTest(attr=attr), patch.object(self.entities[1], attr, value):
                 form = self.select_camera()
-                self.assertFalse(form["data_schema"].schema)
+                self.assertEqual({key.schema for key in form["data_schema"].schema}, {"preload_stream"})
+                self.assertEqual(form["data_schema"]({}), {"preload_stream": True})
                 self.assertEqual(form["description_placeholders"]["talkback"], "–")
                 forged = asyncio.run(self.flow.async_step_speaker(self.speaker))
                 self.assertEqual(forged["reason"], "invalid_pair")
@@ -125,7 +187,7 @@ class ConfigFlowTests(unittest.TestCase):
             with self.subTest(attr=attr), patch.object(self.api, attr, value):
                 form = self.select_camera()
                 self.assertEqual(form["description_placeholders"]["talkback"], "–")
-                self.assertEqual(form["data_schema"]({}), {})
+                self.assertEqual(form["data_schema"]({}), {"preload_stream": True})
                 result = asyncio.run(self.flow.async_step_speaker({}))
                 self.assertEqual(result["data"], {**self.data, "speaker_id": ""})
                 self.select_camera()
@@ -156,9 +218,9 @@ class ConfigFlowTests(unittest.TestCase):
             patch.object(self.flow, "async_update_reload_and_abort", return_value={}) as update,
         ):
             speaker = asyncio.run(self.flow.async_step_reconfigure(self.camera))
-            key = next(iter(speaker["data_schema"].schema))
+            key = next(k for k in speaker["data_schema"].schema if k.schema == "speaker")
             self.assertEqual(key.description["suggested_value"], self.values["speaker"])
-            self.assertEqual(speaker["data_schema"]({}), {})
+            self.assertEqual(speaker["data_schema"]({}), {"preload_stream": False})
             self.entities[1].disabled = True
             form = asyncio.run(self.flow.async_step_reconfigure())
             key = next(iter(form["data_schema"].schema))
@@ -168,16 +230,20 @@ class ConfigFlowTests(unittest.TestCase):
             update.assert_called_once_with(
                 entry, data_updates={**self.data, "speaker_id": ""}, reload_even_if_entry_is_unchanged=False,
             )
+            self.set_preload.assert_not_awaited()
 
     def test_preview_warning_retry_then_webrtc(self):
         self.caps.frontend_stream_types = {self.cf.StreamType.HLS}
-        self.assertEqual(self.select_camera()["description_placeholders"]["webrtc"], "–")
-        warning = asyncio.run(self.flow.async_step_speaker(self.speaker))
+        form = self.select_camera()
+        self.assertEqual(form["description_placeholders"]["webrtc"], "–")
+        warning = asyncio.run(self.flow.async_step_speaker(form["data_schema"](self.speaker)))
         self.assertEqual(warning["step_id"], "stream")
         self.assertFalse(warning["data_schema"]({})["allow_preview"])
         self.assertEqual(asyncio.run(self.flow.async_step_stream({}))["step_id"], "stream")
+        self.set_preload.assert_not_awaited()
         self.caps.frontend_stream_types.add(self.cf.StreamType.WEB_RTC)
         self.assertEqual(asyncio.run(self.flow.async_step_stream({}))["data"], self.data)
+        self.set_preload.assert_awaited_once_with(self.flow.hass, self.data["camera_id"], True)
 
     def test_preview_does_not_bypass_pairing_or_reconfigure(self):
         self.caps.frontend_stream_types = set()
@@ -206,10 +272,12 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         from custom_components.unifi_doorbell import config_flow as cf
 
-        self.entry = SimpleNamespace(entry_id="doorbell", options={})
+        self.entry = SimpleNamespace(entry_id="doorbell", data={}, options={})
         self.assertTrue(cf.UniFiDoorbellConfigFlow.async_supports_options_flow(self.entry))
         self.flow = cf.UniFiDoorbellConfigFlow.async_get_options_flow(self.entry)
         self.resolve_tablet = self.enterContext(patch.object(cf, "resolve_tablet"))
+        self.get_preload = self.enterContext(patch.object(cf, "async_get_preload", return_value=False))
+        self.set_preload = self.enterContext(patch.object(cf, "async_set_preload", return_value=True))
         self.flow.handler = self.entry.entry_id
         self.services = {"notify": dict.fromkeys(("mobile_app_one", "mobile_app_two", "email", "notify"))}
         self.flow.hass = SimpleNamespace(
@@ -234,6 +302,52 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
             key.schema: key.description["suggested_value"] for key in form["data_schema"].schema
             if key.description and "suggested_value" in key.description
         }
+
+    async def test_preload_matches_camera_without_persisting_a_second_setting(self):
+        self.entry.data = {"camera_id": "camera-uuid"}
+        self.entry.options = {**self.options, **self.tablet}
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                self.get_preload.return_value = enabled
+                self.set_preload.reset_mock()
+                form = await self.flow.async_step_init()
+                self.get_preload.assert_awaited_with(self.flow.hass, "camera-uuid")
+                values = form["data_schema"](self.entry.options)
+                self.assertIs(values["preload_stream"], enabled)
+                unchanged = await self.flow.async_step_init(values)
+                self.assertEqual(unchanged["data"], self.entry.options)
+                self.set_preload.assert_not_awaited()
+                form = await self.flow.async_step_init()
+                values = form["data_schema"]({**self.entry.options, "preload_stream": not enabled})
+                changed = await self.flow.async_step_init(values)
+                self.assertEqual(changed["data"], self.entry.options)
+                self.assertNotIn("preload_stream", changed["data"])
+                self.set_preload.assert_awaited_once_with(self.flow.hass, "camera-uuid", not enabled)
+
+    async def test_options_guard_preload_on_error_or_stale_camera(self):
+        self.entry.data = {"camera_id": "camera-uuid"}
+        form = await self.flow.async_step_init()
+        values = form["data_schema"]({**self.options, "preload_stream": True})
+        invalid = await self.flow.async_step_init({**values, "dashboard_path": "//bad"})
+        self.assertEqual(invalid["errors"]["dashboard_path"], "invalid_dashboard_path")
+        self.entry.data = {"camera_id": "new-uuid"}
+        stale = await self.flow.async_step_init(values)
+        self.assertEqual(stale["errors"]["preload_stream"], "preload_failed")
+        self.set_preload.assert_not_awaited()
+        form = await self.flow.async_step_init()
+        self.set_preload.return_value = False
+        failed = await self.flow.async_step_init(form["data_schema"](values))
+        self.assertEqual(failed["errors"]["preload_stream"], "preload_failed")
+        self.set_preload.assert_awaited_once_with(self.flow.hass, "new-uuid", True)
+
+    async def test_unavailable_preference_does_not_block_phone_settings(self):
+        self.entry.data = {"camera_id": "camera-uuid"}
+        self.get_preload.return_value = None
+        form = await self.flow.async_step_init()
+        self.assertNotIn("preload_stream", form["data_schema"]({}))
+        result = await self.flow.async_step_init(form["data_schema"](self.options))
+        self.assertEqual(result["data"], self.options)
+        self.set_preload.assert_not_awaited()
 
     async def test_opt_in_and_clear_all(self):
         form = await self.flow.async_step_init()
@@ -359,6 +473,50 @@ class NotificationOptionsTests(unittest.IsolatedAsyncioTestCase):
         phones = ["mobile_app_one", "mobile_app_one"]
         result = await self.flow.async_step_init({**self.options, "notify_services": phones})
         self.assertEqual(result["data"]["notify_services"], ["mobile_app_one"])
+
+
+@unittest.skipUnless(find_spec("homeassistant"), "Requires Home Assistant Core")
+class CameraPreferencesTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_camera_preferences_and_webrtc_callback(self):
+        from homeassistant.components.camera import CameraWebRTCProvider
+        from homeassistant.components.camera.const import DATA_CAMERA_PREFS
+        from homeassistant.components.camera.prefs import CameraPreferences
+        from homeassistant.helpers import entity_registry as er
+
+        from custom_components.unifi_doorbell import preload
+
+        # Exercise HA's real read/update methods, replacing disk and registry I/O.
+        hass = SimpleNamespace(data={})
+        prefs = CameraPreferences.__new__(CameraPreferences)
+        prefs._hass = hass
+        prefs._store = SimpleNamespace(async_save=AsyncMock())
+        prefs._preload_prefs = {}
+        prefs._dynamic_stream_settings_by_entity_id = {}
+        hass.data[DATA_CAMERA_PREFS] = prefs
+        entity = SimpleNamespace(entity_id="camera.entry", options={})
+        registry = MagicMock()
+        registry.async_get.return_value = entity
+        provider = create_autospec(CameraWebRTCProvider, instance=True)
+        camera = SimpleNamespace(webrtc_provider=provider)
+        with (
+            patch.object(er, "async_get", return_value=registry),
+            patch.object(preload, "resolve_entities", return_value=(entity, None)),
+            patch.object(preload, "get_camera_from_entity_id", return_value=camera),
+        ):
+            self.assertIs(await preload.async_get_preload(hass, "camera-uuid"), False)
+            for enabled in (True, False):
+                with self.subTest(enabled=enabled):
+                    prefs._store.async_save.reset_mock()
+                    provider.async_on_camera_prefs_update.reset_mock()
+                    self.assertTrue(await preload.async_set_preload(hass, "camera-uuid", enabled))
+                    self.assertIs(await preload.async_get_preload(hass, "camera-uuid"), enabled)
+                    # The repeated request leaves the already applied preference alone.
+                    self.assertTrue(await preload.async_set_preload(hass, "camera-uuid", enabled))
+                    prefs._store.async_save.assert_awaited_once_with({
+                        entity.entity_id: {"preload_stream": enabled}
+                    })
+                    registry.async_update_entity_options.assert_not_called()
+                    provider.async_on_camera_prefs_update.assert_awaited_once_with(camera)
 
 
 @unittest.skipUnless(find_spec("homeassistant"), "Requires Home Assistant Core")

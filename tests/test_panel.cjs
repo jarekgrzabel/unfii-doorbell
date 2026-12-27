@@ -171,12 +171,12 @@ test("Answer deep link waits for live audio and a trusted local tap", async () =
   elem("#call").onclick({ isTrusted: false });
   assert.equal(audio.requests, 0);
   assert.equal(card.video.muted, true);
-  assert.equal(requests.length, 0);
+  assert.deepEqual(requests.map(m => m.type), ["camera/get_prefs"]);
   assert.equal(services.length, 0);
   elem("#call").onclick({ isTrusted: true });
   await flush();
   assert.equal(audio.requests, 1);
-  assert.equal(requests[0].type, "unifi_doorbell/start");
+  assert.equal(requests[1].type, "unifi_doorbell/start");
   assert.equal(elem("#answerHint").textContent, "");
   assert.equal(elem("#call").classList.contains("answer"), false);
   card.disconnectedCallback();
@@ -442,12 +442,80 @@ test("backend camera is resolved before WebRTC, even without an encoder, and no 
     card.isConnected = true;
     card.launch();
     await flush();
-    assert.deepEqual(requests.map(r => r.type), ["unifi_doorbell/status", "camera/webrtc/get_client_config"]);
+    assert.deepEqual(requests.map(r => r.type), ["unifi_doorbell/status", "camera/webrtc/get_client_config", "camera/get_prefs"]);
     assert.equal(requests[1].entity_id, camera);
     assert.equal(card.ready, supported);
     assert.equal(elem("#call").disabled, true);
     assert.equal(audio.requests, 0);
   }
+});
+
+test("preload diagnostics read the selected HA camera once per connection in both languages", async () => {
+  for (const [value, en, pl] of [[true, "On", "Włączone"], [false, "Off", "Wyłączone"]]) {
+    const { card, labels, elem, requests, services, audio } = setup({});
+    card.h.user = { is_admin: false };
+    card.h.callWS = async msg => {
+      requests.push(msg);
+      if (msg.type === "unifi_doorbell/status") return { camera, ready: true, version: "0.6.0" };
+      return { preload_stream: value, orientation: 1 };
+    };
+    card.receive = () => { card.rx = { live: true }; };
+    card.isConnected = true;
+    card.launch();
+    await flush();
+    const label = labels.find(node => node.dataset.label === "preload");
+    assert.equal(label.textContent, "Preload stream");
+    assert.equal(elem("#diagPreload").textContent, en);
+    card.hass = { ...card.h, language: "pl" };
+    assert.equal(label.textContent, "Wstępne ładowanie strumienia");
+    assert.equal(elem("#diagPreload").textContent, pl);
+    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status", "camera/get_prefs"]);
+    assert.deepEqual({ ...requests[1] }, { type: "camera/get_prefs", entity_id: camera });
+    assert.equal(services.length, 0);
+    assert.equal(audio.requests, 0);
+  }
+});
+
+test("an unreadable or missing preload preference never disables playback or shows private errors", async () => {
+  for (const result of [null, {}, { preload_stream: "false" }, { preload_stream: 1 }]) {
+    const { card, elem } = setup({});
+    card.h.callWS = async msg => {
+      if (msg.type === "unifi_doorbell/status") return { camera, ready: true };
+      if (!result) throw new Error("private details");
+      return result;
+    };
+    card.receive = () => { card.rx = { live: true, stream: { getAudioTracks: () => [{ readyState: "live" }] } }; };
+    card.isConnected = true;
+    card.launch();
+    await flush();
+    assert.equal(elem("#diagPreload").textContent, "Unavailable");
+    assert.equal(elem("#diagVideo").textContent, "Live · WebRTC");
+    assert.equal(elem("#call").disabled, false);
+    assert.doesNotMatch(elem("#support").textContent, /private details/);
+    card.hass = { ...card.h, language: "pl" };
+    assert.equal(elem("#diagPreload").textContent, "Brak danych");
+  }
+});
+
+test("preload checks never block startup or overwrite a later connection", async () => {
+  const { card, fetched, elem } = snapshotPanel();
+  const pending = [], original = card.h.callWS;
+  card.h.callWS = msg => msg.type === "camera/get_prefs"
+    ? new Promise(resolve => pending.push(resolve)) : original(msg);
+  card.connectedCallback();
+  await flush();
+  assert.equal(fetched.length, 1);
+  assert.ok(card.rx && card.ready);
+  card.leave();
+  card.launch();
+  await flush();
+  pending[1]({ preload_stream: false });
+  await flush();
+  pending[0]({ preload_stream: true });
+  await flush();
+  assert.equal(elem("#diagPreload").textContent, "Off");
+  card.disconnectedCallback();
+  assert.equal(elem("#diagPreload").textContent, "Unavailable");
 });
 
 test("diagnostics explain unavailable HA or Protect access without leaking connection details", async () => {
@@ -484,7 +552,7 @@ test("unavailable WebRTC, insecure connections and missing browser APIs give spe
     assert.match(elem("#diagVideo").textContent, /go2rtc/);
     assert.equal(elem("#call").disabled, true);
     assert.equal(audio.requests, 0);
-    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status", "camera/webrtc/get_client_config"]);
+    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status", "camera/webrtc/get_client_config", "camera/get_prefs"]);
   }
 });
 
@@ -540,7 +608,7 @@ test("diagnostics distinguish preview, track and packets while retaining older H
     card.hass = { ...card.h, language: "pl" };
     assert.match(elem("#diagAudio").textContent, /Odbieram/);
     assert.equal(audio.requests, 0);
-    assert.equal(requests.length, 1);
+    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status", "camera/get_prefs"]);
   }
 });
 
@@ -595,7 +663,7 @@ test("ringing without a speaker or API preserves preview and gate, never offers 
     assert.match(elem("#callState").textContent, /Ktoś dzwoni.*Tylko podgląd/);
     assert.equal(audio.requests, 0);
     assert.deepEqual(services, []);
-    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status"]);
+    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status", "camera/get_prefs"]);
     card.disconnectedCallback();
   }
 });
@@ -620,7 +688,7 @@ test("manual intercom requires a live audio track, even with missing or inaccura
     assert.equal(elem("#listen").disabled, false);
     assert.equal(audio.requests, 0);
     await card.startMic(false);
-    assert.equal(requests[1].type, "unifi_doorbell/start");
+    assert.equal(requests[2].type, "unifi_doorbell/start");
     card.stopMic();
     card.listen(true);
     tracks[0].readyState = "ended";
@@ -704,8 +772,9 @@ test("outbound diagnostic waits for HA acknowledgement and never claims the visi
 
 test("no connection or microphone access after a stale or denied status response", async () => {
   for (const canceled of [false, true]) {
-    const { card, audio, elem } = setup({});
-    card.h.callWS = async () => {
+    const { card, audio, elem, requests } = setup({});
+    card.h.callWS = async msg => {
+      requests.push(msg);
       if (!canceled) throw new Error("denied");
       return { ready: true, camera };
     };
@@ -714,6 +783,7 @@ test("no connection or microphone access after a stale or denied status response
     if (canceled) card.leave();
     await flush();
     assert.ok(!card.rx);
+    assert.deepEqual(requests.map(m => m.type), ["unifi_doorbell/status"]);
     assert.equal(elem("#call").disabled, true);
     if (!canceled) assert.equal(elem("#retry").hidden, false);
     assert.equal(audio.requests, 0);

@@ -52,12 +52,19 @@ Starting with 0.6.0, setup checks the entities in Home Assistant and the capabil
 2. Download **UniFi Doorbell** and restart Home Assistant Core. For a manual installation, copy `custom_components/unifi_doorbell` into the `custom_components/` folder in your HA configuration directory and restart Core.
 3. Go to **Settings → Devices & services → Add integration → UniFi Doorbell**. Choose the main camera. If your doorbell has a separate package camera, select the one facing the visitor.
 4. On **Camera features**, review WebRTC, the doorbell event, camera microphone and speaker with talkback API. A question mark means Protect did not report a capability. For calls, select the speaker. Only enabled speakers on the same device and Protect integration entry qualify. Leave it blank or continue without one for video and listening where available. To change your selection later, use **Reconfigure**.
-5. If HA reports **WebRTC unavailable**, check the camera stream and wait for HA to finish starting. Leave the checkbox unchecked and submit the form to retry. Check the box to save with preview only for now.
-6. Reload the HA page on every device. Edit a dashboard, add a **Manual** card, preferably in a **Panel** view, and paste the YAML below. A fresh installation needs no separate JavaScript resource.
+5. On the same screen, **Fast video startup (recommended)** is checked by default. When you finish setup, HA enables [stream preloading](#fast-video-startup) for the selected camera only. Clear the checkbox during initial setup to keep the camera's current setting, even if preloading is already on.
+6. If HA reports **WebRTC unavailable**, check the camera stream and wait for HA to finish starting. On this separate screen, leave the preview checkbox unchecked and submit the form to retry. Check it to save with preview only for now.
+7. Reload the HA page on every device. Edit a dashboard, add a **Manual** card, preferably in a **Panel** view, and paste the YAML below. A fresh installation needs no separate JavaScript resource.
 
 ```yaml
 type: custom:unifi-doorbell-live
 ```
+
+## Fast video startup
+
+HA's [Preload stream](https://www.home-assistant.io/integrations/camera/#streaming-video) setting keeps the camera stream running on the server between visits. This can shorten the wait for live video. The gain depends on the camera, network and client. Preloading uses extra local bandwidth and server resources even when the dashboard is closed. It leaves the tablet free to sleep and never starts a call or turns on your phone or tablet microphone.
+
+To turn preloading on or off later, open **Settings → Devices & services → UniFi Doorbell → Configure** and change **Fast video startup (recommended)**. You can also use **Reconfigure** and select the same camera. This setting applies to every dashboard using that camera. Switching cameras leaves the previous camera's setting intact.
 
 ## Diagnostics and first call
 
@@ -65,7 +72,9 @@ Open **Diagnostics** on each client. Check **Speaker**, **Doorbell event** and *
 
 While WebRTC connects, the card requests one snapshot through HA. If the image arrives first, a **Snapshot** label distinguishes it from live video. The card discards the still as soon as video starts, when the view closes or after six seconds. If the snapshot fails, WebRTC continues.
 
-**Card start to first video frame** measures the wait from starting the card to displaying live video. **WebRTC offer to answer** measures just the signaling exchange. Both values are in milliseconds and stay on the current client. For a slow start, try [Preload stream](https://www.home-assistant.io/integrations/camera/#streaming-video) on the main camera. This optional HA setting keeps the stream running between visits and uses extra network and server resources. The integration leaves it unchanged.
+**Preload stream** shows the HA setting when the card opens. **Unavailable** means the card could not read it. Opening the card never changes this setting.
+
+**Card start to first video frame** measures the wait from starting the card to displaying live video. **WebRTC offer to answer** measures just the signaling exchange. Both values are in milliseconds and stay on the current client. To compare startup times, reopen the card on the same device with preloading **On** and **Off**.
 
 1. Look for **WebRTC**, a frame rate and **audio**. Tap **Listen** to hear the visitor. A fallback picture or HLS stream alone cannot enable **Talk**.
 2. For two-way audio, tap **Test microphone** and speak for five seconds. This test stays on the device.
@@ -146,15 +155,16 @@ back_path: /lovelace/overview
 - `source` overrides the device type with `tablet`, `phone` or `browser` when HA has no usable account name. Omit this on shared views.
 - `ring` is a fallback for 0.1.x only. Current versions detect the enabled ring event automatically.
 
-## Upgrading to 0.6.1
+## Upgrading to 0.6.2
 
-1. Wait for calls to finish and download 0.6.1 in HACS. **If 0.6.0 is running**, reload only UniFi Doorbell in **Settings → Devices & services**. The new card works without restarting Core. HACS may show a pending restart and the backend may report 0.6.0 until the next regular restart. Earlier backends need a Core restart.
-2. Keep your existing settings. Reload the HA page on each client, including Fully. Open **Diagnostics** on the regular card and look for **Card start to first video frame**. The automatic fullscreen tablet view hides diagnostics.
-3. If an older card persists, use `custom:unifi-doorbell-live`. If you previously added a manual JavaScript resource, update it in place to `/unifi_doorbell/unifi-doorbell-live.js?v=0.6.1` and refresh each client. Avoid duplicate resources.
+1. Wait for calls to finish and download 0.6.2 in HACS. **Upgrading preserves your current camera settings**, including preloading.
+2. **If 0.6.0 or 0.6.1 is running**, you can use the new card without restarting Core. Reload only UniFi Doorbell in **Settings → Devices & services**, then refresh the HA page on each client, including Fully. Open the card manually to check **Diagnostics → Preload stream**. The automatic fullscreen tablet view hides diagnostics.
+3. **The new setup and settings controls need a Core restart.** Until then, HACS may show a pending restart and the backend will report its previous version. Earlier backends need a Core restart before using this release.
+4. If an older card persists, use `custom:unifi-doorbell-live`. If you previously added a manual JavaScript resource, update it in place to `/unifi_doorbell/unifi-doorbell-live.js?v=0.6.2` and refresh each client. Avoid duplicate resources.
 
 ## Privacy and support
 
-The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.6.1 keeps no audio recordings or call history and leaves Protect recording settings unchanged. Your device may retain notifications. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
+The browser sends your voice over the authenticated HA connection. UniFi Doorbell 0.6.2 keeps no audio recordings or call history and leaves Protect recording settings unchanged. Your device may retain notifications. A still-running 0.2.0 or 0.2.1 backend can keep the last ten calls in memory until a restart or integration reload.
 
 Hanging up, hiding the card or disconnecting stops transmission. Calls last up to two minutes. HA closes a voice session after four seconds without audio frames.
 

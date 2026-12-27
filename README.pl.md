@@ -52,12 +52,19 @@ Od wersji 0.6.0 konfigurator sprawdza encje w Home Assistant i funkcje zgłaszan
 2. Pobierz **UniFi Doorbell** i uruchom ponownie Home Assistant Core. Przy instalacji ręcznej skopiuj katalog `custom_components/unifi_doorbell` do folderu `custom_components/` w katalogu konfiguracji HA i uruchom ponownie Core.
 3. Otwórz **Ustawienia → Urządzenia i usługi → Dodaj integrację → UniFi Doorbell**. Wybierz kamerę główną. Jeśli dzwonek ma osobną kamerę do paczek, wybierz tę skierowaną na gościa.
 4. Na ekranie **Funkcje kamery** sprawdź WebRTC, zdarzenie dzwonka, mikrofon kamery oraz głośnik z obsługą rozmów. Znak zapytania oznacza brak danych z Protect. Jeśli chcesz rozmawiać, wybierz głośnik. Na liście pojawią się tylko włączone głośniki z tego samego urządzenia i wpisu integracji Protect. Możesz pominąć głośnik i korzystać z obrazu oraz dostępnego odsłuchu. Później możesz zmienić wybór w ustawieniach integracji.
-5. Jeśli HA zgłosi **brak WebRTC**, sprawdź strumień kamery i poczekaj na pełny start HA. Zatwierdź formularz z niezaznaczonym polem, żeby ponowić sprawdzanie. Zaznacz pole, jeśli chcesz na razie zapisać konfigurację z samym podglądem.
-6. Odśwież stronę HA na każdym urządzeniu. W edycji dashboardu dodaj kartę ręczną, najlepiej w widoku typu **Panel**, i wklej poniższy kod. Przy nowej instalacji nie dodawaj osobnego zasobu JavaScript.
+5. Na tym samym ekranie opcja **Szybkie uruchamianie obrazu (zalecane)** jest domyślnie zaznaczona. Po zatwierdzeniu całej konfiguracji HA włączy [wstępne ładowanie strumienia](#szybkie-uruchamianie-obrazu) tylko dla wybranej kamery. Jeśli przy pierwszej konfiguracji odznaczysz tę opcję, HA zachowa dotychczasowe ustawienie kamery, nawet jeśli wstępne ładowanie już działa.
+6. Jeśli HA zgłosi **brak WebRTC**, sprawdź strumień kamery i poczekaj na pełny start HA. Na tym osobnym ekranie pozostaw pole podglądu niezaznaczone i zatwierdź formularz, żeby ponowić sprawdzanie. Zaznacz je, jeśli chcesz na razie zapisać konfigurację z samym podglądem.
+7. Odśwież stronę HA na każdym urządzeniu. W edycji dashboardu dodaj kartę ręczną, najlepiej w widoku typu **Panel**, i wklej poniższy kod. Przy nowej instalacji nie dodawaj osobnego zasobu JavaScript.
 
 ```yaml
 type: custom:unifi-doorbell-live
 ```
+
+## Szybkie uruchamianie obrazu
+
+Opcja [Preload stream](https://www.home-assistant.io/integrations/camera/#streaming-video) w HA utrzymuje strumień kamery na serwerze między otwarciami karty. Może to skrócić czas oczekiwania na obraz na żywo. Efekt zależy od kamery, sieci i urządzenia. Nawet przy zamkniętym panelu wstępne ładowanie zwiększa ruch w sieci lokalnej i obciążenie serwera. Ekran tabletu może nadal się wygaszać. Ta funkcja nie rozpoczyna rozmowy ani nie włącza mikrofonu telefonu czy tabletu.
+
+Aby później włączyć lub wyłączyć tę funkcję, wybierz **Ustawienia → Urządzenia i usługi → UniFi Doorbell → Konfiguruj** i zmień opcję **Szybkie uruchamianie obrazu (zalecane)**. Możesz też ponownie skonfigurować integrację i wybrać tę samą kamerę. Ustawienie dotyczy wszystkich paneli korzystających z tej kamery. Po zmianie kamery poprzednia zachowuje swoje ustawienie.
 
 ## Diagnostyka i pierwsza rozmowa
 
@@ -65,7 +72,9 @@ Na każdym urządzeniu rozwiń sekcję **Diagnostyka**. Sprawdź wiersze **Gło�
 
 Podczas łączenia z WebRTC karta pobiera przez HA jedno zdjęcie z kamery. Jeśli pojawi się przed wideo, zobaczysz oznaczenie **Zdjęcie**. Karta usuwa je po wyświetleniu pierwszej klatki wideo, zamknięciu widoku lub po sześciu sekundach. Jeśli zdjęcia nie uda się pobrać, WebRTC nadal się łączy.
 
-**Od otwarcia karty do pierwszej klatki** pokazuje czas oczekiwania na wideo od uruchomienia karty. **Czas odpowiedzi WebRTC** obejmuje tylko wymianę oferty i odpowiedzi. Oba wyniki są podane w milisekundach i pozostają na bieżącym urządzeniu. Jeśli obraz ładuje się długo, możesz włączyć [Preload stream](https://www.home-assistant.io/integrations/camera/#streaming-video) w ustawieniach głównej kamery w HA. Opcja utrzymuje strumień między otwarciami karty, co zwiększa ruch w sieci i obciążenie serwera. Integracja nie zmienia tego ustawienia.
+Wiersz **Wstępne ładowanie strumienia** pokazuje ustawienie HA z chwili otwarcia karty (**Włączone** lub **Wyłączone**). **Brak danych** oznacza, że odczyt się nie powiódł. Otwarcie karty nie zmienia tego ustawienia.
+
+**Od otwarcia karty do pierwszej klatki** pokazuje czas oczekiwania na wideo od uruchomienia karty. **Czas odpowiedzi WebRTC** obejmuje tylko wymianę oferty i odpowiedzi. Oba wyniki są podane w milisekundach i pozostają na bieżącym urządzeniu. Aby porównać czasy, otwórz kartę na tym samym urządzeniu raz z włączonym, a raz z wyłączonym wstępnym ładowaniem.
 
 1. Sprawdź, czy widzisz **WebRTC**, liczbę klatek i napis **audio**. Włącz **Odsłuch**, żeby usłyszeć gościa. Sam podgląd zapasowy lub strumień HLS nie wystarcza do uruchomienia rozmowy.
 2. Jeśli chcesz rozmawiać, dotknij **Test mikrofonu** i mów przez pięć sekund. Test pozostaje na urządzeniu.
@@ -146,15 +155,16 @@ back_path: /lovelace/overview
 - `source` pozwala wskazać typ urządzenia `tablet`, `phone` lub `browser`, gdy HA nie podaje imienia. We wspólnym widoku pomiń tę opcję.
 - `ring` jest przydatne wyłącznie w wersjach 0.1.x. Nowsze wersje automatycznie rozpoznają włączoną encję dzwonienia.
 
-## Aktualizacja do 0.6.1
+## Aktualizacja do 0.6.2
 
-1. Poczekaj na zakończenie rozmowy i pobierz 0.6.1 przez HACS. **Jeśli w HA działa już 0.6.0**, w **Ustawienia → Urządzenia i usługi** przeładuj tylko UniFi Doorbell. Nowa karta działa bez restartu Core. Do najbliższego zwykłego restartu HACS może pokazywać oczekujący restart, a moduł serwerowy nadal zgłaszać 0.6.0. Starsze wersje modułu wymagają restartu Core.
-2. Zachowaj obecne ustawienia. Odśwież stronę HA na każdym urządzeniu, także w Fully. Otwórz kartę ręcznie i w sekcji **Diagnostyka** sprawdź wiersz **Od otwarcia karty do pierwszej klatki**. Automatyczny widok pełnoekranowy na tablecie ukrywa diagnostykę.
-3. Jeżeli nadal widzisz starą kartę, sprawdź, czy ma typ `custom:unifi-doorbell-live`. Jeśli zasób JavaScript dodano wcześniej ręcznie, zmień jego adres na `/unifi_doorbell/unifi-doorbell-live.js?v=0.6.1` i odśwież każdą aplikację. Unikaj duplikowania zasobów.
+1. Poczekaj na zakończenie rozmowy i pobierz 0.6.2 przez HACS. **Aktualizacja zachowuje obecne ustawienia kamery**, w tym wstępne ładowanie strumienia.
+2. **Jeśli w HA działa już 0.6.0 lub 0.6.1**, możesz korzystać z nowej karty bez restartu Core. W **Ustawienia → Urządzenia i usługi** przeładuj tylko UniFi Doorbell, a następnie odśwież stronę HA na każdym urządzeniu, także w Fully. Otwórz kartę ręcznie i sprawdź **Diagnostyka → Wstępne ładowanie strumienia**. Automatyczny widok pełnoekranowy na tablecie ukrywa diagnostykę.
+3. **Nowe opcje w konfiguratorze i ustawieniach pojawią się po restarcie Core.** Do tego czasu HACS może pokazywać oczekujący restart, a moduł serwerowy nadal będzie zgłaszać poprzednią wersję. Przy starszych wersjach modułu uruchom Core ponownie przed korzystaniem z nowego wydania.
+4. Jeżeli nadal widzisz starą kartę, sprawdź, czy ma typ `custom:unifi-doorbell-live`. Jeśli zasób JavaScript dodano wcześniej ręcznie, zmień jego adres na `/unifi_doorbell/unifi-doorbell-live.js?v=0.6.2` i odśwież każdą aplikację. Unikaj duplikowania zasobów.
 
 ## Prywatność i pomoc
 
-Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.6.1 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
+Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.6.2 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
 
 Rozłączenie, ukrycie karty lub utrata połączenia kończy nadawanie. Rozmowa trwa do dwóch minut. HA zamyka sesję po czterech sekundach bez ramek dźwięku.
 

@@ -20,8 +20,16 @@
         "title": "Camera features",
         "description": "✓ detected · – unavailable · ? unknown\n\n{webrtc} WebRTC  \n{ring} Doorbell event for phone alerts and tablet wake-up  \n{microphone} Camera microphone  \n{talkback} Speaker and Protect talkback API\n\nTo try Talk, select a speaker on this device. If no speaker is listed or you leave it blank, you can still view the camera and listen when the stream has audio. Without a doorbell event, open the card manually.\n\nTalk requires WebRTC with audio, HTTPS, microphone access and permission to view the camera and control the speaker. Calls last up to 2 minutes. HA sends voice over unencrypted RTP (UDP 7004) on your trusted local network. Only a call can confirm compatibility.",
         "data": {
-          "speaker": "Speaker (optional)"
+          "speaker": "Speaker (optional)",
+          "preload_stream": "Fast video startup (recommended)"
+        },
+        "data_description": {
+          "preload_stream": "Preload stream keeps video ready in Home Assistant and uses extra network and server resources. When selecting a new camera, clear this box to keep its existing setting. When editing the same camera, the switch controls preloading for all dashboards."
         }
+      },
+      "preload_failed": {
+        "title": "Check the camera's Preload stream setting",
+        "description": "Home Assistant could not confirm the change. Submit to finish setup without retrying. You can check the camera setting later in UniFi Doorbell → Configure."
       },
       "stream": {
         "title": "WebRTC unavailable for this camera",
@@ -48,9 +56,10 @@
   "options": {
     "step": {
       "init": {
-        "title": "Doorbell notifications and tablet",
+        "title": "Video, notifications and tablet",
         "description": "Phone alerts and automatic tablet wake-up require a doorbell event on the selected camera. Each device needs access to the dashboard and camera. If a speaker is selected, the user also needs permission to control it.",
         "data": {
+          "preload_stream": "Fast video startup (recommended)",
           "notify_services": "Phones",
           "live_services": "Live Activities (iPhone)",
           "tablet_id": "Fully Kiosk tablet",
@@ -60,6 +69,7 @@
           "notify_language": "Notification language"
         },
         "data_description": {
+          "preload_stream": "Turn Preload stream on or off for this camera across all dashboards. Keeping video ready can shorten startup time and uses extra network and server resources even when the card is closed.",
           "notify_services": "Clear all selections to turn notifications off. If a phone is missing, open the Home Assistant Companion App on it and allow notifications.",
           "live_services": "Select phones from the list above. Enable Live Activities for Home Assistant on iOS 17.2 or later. The app must be able to reach HA. The Lock Screen shows an incoming call without a countdown. The timer starts when someone answers. Alerts mirrored to Apple Watch have no buttons. Other phones keep their buttons.",
           "tablet_id": "Set up Fully Kiosk Browser in HA first. On a ring the tablet wakes and shows the intercom full screen. It returns to the previous dashboard when the call ends or goes unanswered. Clear this selection to turn the feature off.",
@@ -70,6 +80,7 @@
       }
     },
     "error": {
+      "preload_failed": "Could not confirm the camera setting. Check the selected camera and its Preload stream setting in HA, then reopen Configure.",
       "phone_unavailable": "A selected phone is no longer available. Check the list before saving.",
       "tablet_unavailable": "Choose a device from a loaded Fully Kiosk Browser integration, or clear the tablet selection.",
       "invalid_tablet_origin": "Enter the HTTPS address of Home Assistant without login details, a path or parameters.",
