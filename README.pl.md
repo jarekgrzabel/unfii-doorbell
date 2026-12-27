@@ -63,6 +63,10 @@ type: custom:unifi-doorbell-live
 
 Na każdym urządzeniu rozwiń sekcję **Diagnostyka**. Sprawdź wiersze **Głośnik**, **Zdarzenie dzwonka** i **Dźwięk z dzwonka**. Karta sprawdza rzeczywisty strumień i możliwości przeglądarki na tym urządzeniu. Otwarcie panelu lub diagnostyki pozostawia mikrofon wyłączony.
 
+Podczas łączenia z WebRTC karta pobiera przez HA jedno zdjęcie z kamery. Jeśli pojawi się przed wideo, zobaczysz oznaczenie **Zdjęcie**. Karta usuwa je po wyświetleniu pierwszej klatki wideo, zamknięciu widoku lub po sześciu sekundach. Jeśli zdjęcia nie uda się pobrać, WebRTC nadal się łączy.
+
+**Od otwarcia karty do pierwszej klatki** pokazuje czas oczekiwania na wideo od uruchomienia karty. **Czas odpowiedzi WebRTC** obejmuje tylko wymianę oferty i odpowiedzi. Oba wyniki są podane w milisekundach i pozostają na bieżącym urządzeniu. Jeśli obraz ładuje się długo, możesz włączyć [Preload stream](https://www.home-assistant.io/integrations/camera/#streaming-video) w ustawieniach głównej kamery w HA. Opcja utrzymuje strumień między otwarciami karty, co zwiększa ruch w sieci i obciążenie serwera. Integracja nie zmienia tego ustawienia.
+
 1. Sprawdź, czy widzisz **WebRTC**, liczbę klatek i napis **audio**. Włącz **Odsłuch**, żeby usłyszeć gościa. Sam podgląd zapasowy lub strumień HLS nie wystarcza do uruchomienia rozmowy.
 2. Jeśli chcesz rozmawiać, dotknij **Test mikrofonu** i mów przez pięć sekund. Test pozostaje na urządzeniu.
 3. Wybierz **Rozmawiaj** i zapytaj osobę przy dzwonku, czy Cię słyszy. Wiersz **API rozmowy** informuje, czy klient Protect może poprosić o sesję. HA sprawdza jej zgodność z Opus/RTP przy rozpoczęciu rozmowy. **Głos do dzwonka** pokazuje, czy HA wysłał pakiety. Słyszalność potwierdzi rozmówca.
@@ -142,15 +146,15 @@ back_path: /lovelace/overview
 - `source` pozwala wskazać typ urządzenia `tablet`, `phone` lub `browser`, gdy HA nie podaje imienia. We wspólnym widoku pomiń tę opcję.
 - `ring` jest przydatne wyłącznie w wersjach 0.1.x. Nowsze wersje automatycznie rozpoznają włączoną encję dzwonienia.
 
-## Aktualizacja do 0.6.0
+## Aktualizacja do 0.6.1
 
-1. Wykonaj kopię konfiguracji HA. Poczekaj na zakończenie rozmowy, pobierz 0.6.0 przez HACS i **raz uruchom ponownie Home Assistant Core**. Po przeładowaniu samej integracji nadal działa poprzedni kod Pythona.
-2. Zachowaj dotychczasowe ustawienia kamery, głośnika, telefonów i tabletu. Odśwież stronę HA na każdym urządzeniu, także w Fully. W sekcji **Diagnostyka** sprawdź wykryte funkcje.
-3. Jeżeli nadal widzisz starą kartę, sprawdź, czy ma typ `custom:unifi-doorbell-live`. Jeśli zasób JavaScript dodano wcześniej ręcznie, zmień jego adres na `/unifi_doorbell/unifi-doorbell-live.js?v=0.6.0` i odśwież każdą aplikację. Unikaj duplikowania zasobów.
+1. Poczekaj na zakończenie rozmowy i pobierz 0.6.1 przez HACS. **Jeśli w HA działa już 0.6.0**, w **Ustawienia → Urządzenia i usługi** przeładuj tylko UniFi Doorbell. Nowa karta działa bez restartu Core. Do najbliższego zwykłego restartu HACS może pokazywać oczekujący restart, a moduł serwerowy nadal zgłaszać 0.6.0. Starsze wersje modułu wymagają restartu Core.
+2. Zachowaj obecne ustawienia. Odśwież stronę HA na każdym urządzeniu, także w Fully. Otwórz kartę ręcznie i w sekcji **Diagnostyka** sprawdź wiersz **Od otwarcia karty do pierwszej klatki**. Automatyczny widok pełnoekranowy na tablecie ukrywa diagnostykę.
+3. Jeżeli nadal widzisz starą kartę, sprawdź, czy ma typ `custom:unifi-doorbell-live`. Jeśli zasób JavaScript dodano wcześniej ręcznie, zmień jego adres na `/unifi_doorbell/unifi-doorbell-live.js?v=0.6.1` i odśwież każdą aplikację. Unikaj duplikowania zasobów.
 
 ## Prywatność i pomoc
 
-Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.6.0 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
+Przeglądarka przesyła głos przez uwierzytelnione połączenie z HA. UniFi Doorbell 0.6.1 nie nagrywa dźwięku, nie przechowuje historii połączeń i nie zmienia ustawień nagrywania Protect. Urządzenie może zachować powiadomienia. Działający wciąż moduł 0.2.0 lub 0.2.1 może zachować w pamięci dziesięć ostatnich połączeń do restartu lub przeładowania integracji.
 
 Rozłączenie, ukrycie karty lub utrata połączenia kończy nadawanie. Rozmowa trwa do dwóch minut. HA zamyka sesję po czterech sekundach bez ramek dźwięku.
 

@@ -1070,3 +1070,220 @@ for (const [state, feature, service] of [["closed", 1, "open_cover"], ["open", 2
     assert.ok(!card.video.muted);
   });
 }
+
+function snapshotPanel() {
+  const panel = setup();
+  const { card, context, elem } = panel;
+  const still = elem("#still"), image = elem("#still img");
+  still.hidden = true;
+  const fetched = [], revoked = [];
+  context.AbortController = AbortController;
+  context.URL = {
+    createObjectURL: blob => "blob:" + blob.id,
+    revokeObjectURL: url => revoked.push(url),
+  };
+  card.h.fetchWithAuth = (path, options) => new Promise(resolve => {
+    fetched.push({ path, options, resolve });
+  });
+  const respond = (id = 0, type = "image/jpeg") => {
+    fetched[id].resolve({ ok: true, blob: async () => ({ type, id }) });
+    return flush();
+  };
+  // Hold WebRTC open to verify it runs independently of the still.
+  const ws = card.h.callWS;
+  card.h.callWS = msg => {
+    if (msg.type !== "camera/webrtc/get_client_config") return ws(msg);
+    panel.requests.push(msg);
+    return new Promise(() => {});
+  };
+  card.isConnected = true;
+  return { ...panel, fetched, revoked, respond, image, still };
+}
+
+test("manual and tablet views request a single labelled still alongside WebRTC", async () => {
+  for (const search of ["", tabletLink]) {
+    const { card, context, fetched, respond, image, still, requests, services, audio, revoked } = snapshotPanel();
+    context.location.search = search;
+    card.connectedCallback();
+    await flush();
+    card.hass = { ...card.h };
+    assert.ok(requests.some(r => r.type === "camera/webrtc/get_client_config"));
+    assert.equal(fetched.length, 1);
+    assert.equal(fetched[0].path, "/api/camera_proxy/" + camera);
+    assert.equal(fetched[0].options.cache, "no-store");
+    await respond();
+    assert.equal(still.hidden, true);
+    assert.equal(image.src, "blob:0");
+    image.onload();
+    assert.equal(still.hidden, false);
+    assert.match(card.t("still"), /Snapshot/);
+    card.hass = { ...card.h, language: "pl" };
+    assert.match(card.t("still"), /Zdjęcie/);
+    assert.equal(audio.requests, 0);
+    assert.deepEqual(services, []);
+    const loaded = image.onload;
+    card.clearSnapshot();
+    loaded();
+    card.disconnectedCallback();
+    assert.equal(still.hidden, true);
+    assert.deepEqual(revoked, ["blob:0"]);
+  }
+});
+
+test("snapshot requires a validated camera and cannot replace video after a late response", async () => {
+  for (const status of [null, { camera: "../private" }]) {
+    const { card, fetched } = snapshotPanel();
+    card.h.callWS = async () => {
+      if (!status) throw { code: "unauthorized" };
+      return status;
+    };
+    card.connectedCallback();
+    await flush();
+    assert.equal(fetched.length, 0);
+    card.disconnectedCallback();
+  }
+  const { card, respond, fetched, image, still, revoked } = snapshotPanel();
+  card.connectedCallback();
+  await flush();
+  card.leave();
+  assert.ok(fetched[0].options.signal.aborted);
+  card.launch();
+  await flush();
+  await respond(1);
+  image.onload();
+  await respond(0);
+  assert.equal(image.src, "blob:1");
+  assert.equal(still.hidden, false);
+  card.disconnectedCallback();
+  assert.deepEqual(revoked, ["blob:1"]);
+});
+
+test("snapshot is dropped on timeout, hide, session switch or WebRTC failure", async () => {
+  for (const reason of ["timeout", "hide", "switch", "failed"]) {
+    const { card, context, image, still, advance, respond, revoked } = snapshotPanel();
+    card.connectedCallback();
+    await flush();
+    await respond();
+    image.onload();
+    if (reason === "timeout") advance(6000);
+    if (reason === "hide") {
+      context.document.hidden = true;
+      context.document.dispatchEvent(new Event("visibilitychange"));
+    }
+    if (reason === "switch") card.setTablet(session);
+    if (reason === "failed") await card.failed(card.run);
+    assert.ok(still.hidden, reason);
+    assert.deepEqual(revoked, ["blob:0"]);
+    card.disconnectedCallback();
+  }
+});
+
+test("failed, rejected or non-image still responses leave WebRTC running", async () => {
+  for (const failure of ["error", "denied", "unexpected"]) {
+    const { card, fetched, respond, image, still, revoked } = snapshotPanel();
+    if (failure === "error") card.h.fetchWithAuth = async () => { throw Error("offline"); };
+    card.connectedCallback();
+    await flush();
+    if (failure === "denied") fetched[0].resolve({ ok: false });
+    if (failure === "unexpected") await respond(0, "text/html");
+    await flush();
+    assert.ok(card.rx);
+    assert.ok(still.hidden);
+    assert.equal(image.src, undefined);
+    assert.deepEqual(revoked, []);
+    card.disconnectedCallback();
+  }
+});
+
+async function negotiatingPanel(legacy = false) {
+  const panel = snapshotPanel();
+  const { card, context, advance } = panel;
+  const original = card.h.callWS;
+  card.h.callWS = async msg => msg.type === "camera/webrtc/get_client_config"
+    ? { configuration: {} } : original(msg);
+  context.MediaStream = class {
+    getTracks() { return []; }
+    getAudioTracks() { return []; }
+  };
+  context.RTCPeerConnection = class {
+    addTransceiver() {}
+    async createOffer() { return { sdp: "test" }; }
+    async setLocalDescription() {}
+    async setRemoteDescription() {}
+    close() {}
+  };
+  card.h.connection = {
+    async subscribeMessage(handler, message) {
+      assert.equal(message.type, "camera/webrtc/offer");
+      panel.message = handler;
+      return async () => {};
+    }
+  };
+  if (!legacy) {
+    card.video.requestVideoFrameCallback = handler => { panel.frame = handler; return 0; };
+    card.video.cancelVideoFrameCallback = id => { panel.canceled = id; };
+  }
+  card.connectedCallback();
+  advance(100);
+  await flush();
+  assert.ok(panel.message);
+  return panel;
+}
+
+test("startup metrics distinguish signaling, a still image and the first rendered video frame", async () => {
+  const { card, message, frame, respond, image, still, revoked, advance, elem, audio, services } = await negotiatingPanel();
+  advance(300);
+  await message({ type: "answer", answer: "remote" });
+  assert.equal(elem("#diagAnswer").textContent, "300 ms");
+  await respond();
+  image.onload();
+  assert.equal(elem("#diagFrame").textContent, "—");
+  assert.equal(still.hidden, false);
+  advance(1600);
+  frame();
+  assert.ok(card.rx.live);
+  assert.equal(elem("#diagFrame").textContent, "2000 ms");
+  assert.equal(still.hidden, true);
+  assert.deepEqual(revoked, ["blob:0"]);
+  assert.equal(audio.requests, 0);
+  assert.deepEqual(services, []);
+  card.disconnectedCallback();
+  assert.equal(elem("#diagFrame").textContent, "—");
+});
+
+test("a stale frame cannot hide a new still, and video wins over a pending image", async () => {
+  const panel = await negotiatingPanel();
+  const { card, frame: stale, fetched, respond, still, image } = panel;
+  card.leave();
+  assert.equal(panel.canceled, 0);
+  card.launch();
+  await flush();
+  await respond(1);
+  image.onload();
+  stale();
+  assert.equal(still.hidden, false);
+  card.leave();
+  card.launch();
+  await flush();
+  panel.frame();
+  assert.ok(fetched[2].options.signal.aborted);
+  await respond(2);
+  assert.ok(still.hidden);
+  assert.ok(card.rx.live);
+  card.disconnectedCallback();
+});
+
+test("older WebViews wait for playing video with data before removing the still", async () => {
+  const { card, advance, elem, still, respond, image } = await negotiatingPanel(true);
+  await respond();
+  image.onload();
+  Object.assign(card.video, { videoWidth: 640, readyState: 1, paused: false });
+  card.video.onresize();
+  assert.equal(still.hidden, false);
+  advance(900);
+  card.video.readyState = 2;
+  card.video.onplaying();
+  assert.ok(still.hidden);
+  assert.equal(elem("#diagFrame").textContent, "1000 ms");
+  card.disconnectedCallback();
+});

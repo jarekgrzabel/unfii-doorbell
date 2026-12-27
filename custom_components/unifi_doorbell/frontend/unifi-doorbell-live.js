@@ -6,6 +6,7 @@
   const TAG = "unifi-doorbell";
   const LIVE_TAG = "unifi-doorbell-live";
   if (customElements.get(LIVE_TAG)) return;
+  const nowMs = () => window.performance?.now() ?? Date.now();
 
   // HA CoverEntityFeature.OPEN and CLOSE. Never toggle on stale state.
   const gateActions = {
@@ -45,7 +46,9 @@ section{min-width:0}
 aside{display:grid;gap:12px}
 .box{padding:clamp(14px,1.55vw,24px);background:var(--ink);border:1px solid var(--line);border-radius:18px}
 .feed{position:relative;background:#060b12;border-radius:18px;overflow:hidden;display:grid;place-items:center;aspect-ratio:4/3;max-height:calc(100dvh - 310px);width:100%;min-height:220px}
-video{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+video,#still img{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+#still{position:absolute;inset:0;background:#060b12;pointer-events:none}
+#still .tag{color:#ffda99}
 .tag{position:absolute;top:12px;left:12px;background:#07101bd9;border-radius:26px;padding:6px 12px;display:flex;gap:8px;align-items:center;color:#e3edf6;font-size:.87em}
 #dot{background:#f1ad6e;width:9px;height:9px;border-radius:50%}
 #dot.on{background:var(--mint)}
@@ -153,6 +156,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       <video muted autoplay playsinline disablepictureinpicture></video>
       <div id="fallback" hidden></div>
       <div class="tag"><span id="dot"></span><span id="live"></span></div>
+      <div id="still" hidden><img alt=""><span class="tag" data-label="still"></span></div>
       <button id="retry" hidden><ha-icon icon="mdi:refresh"></ha-icon><span data-label="retry"></span></button>
     </div>
     <div class="buttons">
@@ -191,6 +195,8 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
         <div><dt data-label="speaker"></dt><dd id="diagSpeaker"></dd></div>
         <div><dt data-label="talkback"></dt><dd id="diagApi"></dd></div>
         <div><dt>WebRTC</dt><dd id="diagVideo"></dd></div>
+        <div><dt data-label="rtcAnswer"></dt><dd id="diagAnswer"></dd></div>
+        <div><dt data-label="firstFrame"></dt><dd id="diagFrame"></dd></div>
         <div><dt data-label="doorAudio"></dt><dd id="diagAudio"></dd></div>
         <div><dt data-label="secureContext"></dt><dd id="diagSecure"></dd></div>
         <div><dt>WebCodecs Opus</dt><dd id="diagCodec"></dd></div>
@@ -292,6 +298,9 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
     ready: ["Tap Talk to speak. The microphone test stays local.", "Dotknij „Rozmawiaj”, żeby mówić. Test mikrofonu działa lokalnie."],
     unavailable: ["Check the UniFi Doorbell integration and permissions.", "Sprawdź integrację UniFi Doorbell i uprawnienia."],
     cameraConnecting: ["Connecting to camera…", "Łączenie z kamerą…"],
+    still: ["Snapshot · Connecting to live video…", "Zdjęcie · Łączenie z transmisją na żywo…"],
+    rtcAnswer: ["WebRTC offer to answer", "Czas odpowiedzi WebRTC"],
+    firstFrame: ["Card start to first video frame", "Od otwarcia karty do pierwszej klatki"],
     live: ["Live · WebRTC", "Na żywo · WebRTC"],
     fps: [" fps", " kl./s"],
     noRtc: ["WebRTC unavailable", "Brak WebRTC"],
@@ -423,6 +432,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       test = !!session && test;
       if ((this.tabletSession || null) === session && !!this.tabletTest === test) return;
       const main = this.el("main");
+      this.clearSnapshot();
       this.tabletSession = session;
       this.tabletTest = test;
       this.stopMic();
@@ -648,7 +658,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
 
     launch() {
       if (!this.config || !this.h || this.h.connected === false || !this.isConnected || document.hidden || this.run) return;
-      const run = this.run = {};
+      const run = this.run = { startedAt: nowMs() };
       this.info();
       this.txt("micstate", this.t("off"));
       this.buttons();
@@ -710,6 +720,7 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
         this.updateRing();
       }
       this.receive(run);
+      this.startSnapshot(run);
       let supported = false;
       try {
         supported = !!(window.AudioData && window.AudioEncoder &&
@@ -722,12 +733,50 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       this.buttons();
     }
 
+    async startSnapshot(run) {
+      // One authorized still while WebRTC starts. Never delay the offer,
+      // persist an image or reuse the previous visitor's preview.
+      if (!this.rx || this.rx.live || !this.h.fetchWithAuth || !window.AbortController) return;
+      const request = this.snapshot = { controller: new AbortController() };
+      const current = () => this.snapshot === request && this.run === run;
+      const discard = () => { if (current()) this.clearSnapshot(); };
+      request.timer = setTimeout(discard, 6000);
+      try {
+        const response = await this.h.fetchWithAuth("/api/camera_proxy/" + run.camera, {
+          cache: "no-store", signal: request.controller.signal,
+        });
+        if (!current() || !response.ok) return discard();
+        const blob = await response.blob();
+        if (!current() || !/^image\/(jpeg|png|webp)$/i.test(blob.type)) return discard();
+        const img = this.el("#still img");
+        img.onload = () => { if (current()) this.el("#still").hidden = false; };
+        img.onerror = discard;
+        request.url = URL.createObjectURL(blob);
+        img.src = request.url;
+      } catch { discard(); }
+    }
+
+    clearSnapshot() {
+      const request = this.snapshot;
+      if (!request) return;
+      this.snapshot = null;
+      clearTimeout(request.timer);
+      request.controller.abort();
+      this.el("#still").hidden = true;
+      const img = this.el("#still img");
+      img.onload = img.onerror = null;
+      img.removeAttribute("src");
+      if (request.url) URL.revokeObjectURL(request.url);
+    }
+
     closeStream() {
+      this.clearSnapshot();
       const rx = this.rx;
       this.rx = null;
       if (rx) {
         clearTimeout(rx.timer);
         clearInterval(rx.stats);
+        if (rx.frameRequest != null) this.video.cancelVideoFrameCallback?.(rx.frameRequest);
         rx.pc?.close();
         rx.unsub?.().catch(() => {});
         rx.stream?.getTracks().forEach(track => track.stop());
@@ -779,8 +828,11 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
           this.buttons();
           this.video.play().catch(() => {});
         };
-        this.video.onplaying = this.video.onresize = () => {
-          if (!current() || !this.video.videoWidth || this.video.paused || rx.live) return;
+        const firstFrame = () => {
+          if (!current() || rx.live) return;
+          rx.firstFrameMs = Math.round(nowMs() - run.startedAt);
+          rx.frameRequest = null;
+          this.clearSnapshot();
           clearTimeout(rx.timer);
           rx.live = true;
           this.el("#dot").classList.add("on");
@@ -790,9 +842,19 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
         };
         this.video.muted = true;
         this.video.srcObject = stream;
+        // A resize or the arrival of an audio track can precede decoded video.
+        // Count only this stream's first frame, never the temporary still.
+        if (this.video.requestVideoFrameCallback) {
+          rx.frameRequest = this.video.requestVideoFrameCallback(firstFrame);
+        } else {
+          this.video.onplaying = this.video.onresize = () => {
+            if (this.video.videoWidth && !this.video.paused && this.video.readyState >= 2) firstFrame();
+          };
+        }
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
         if (!current()) return;
+        const offeredAt = nowMs();
         const unsub = await this.h.connection.subscribeMessage(async ev => {
           if (!current()) return;
           try {
@@ -801,6 +863,8 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
               local.splice(0).forEach(send);
             }
             if (ev.type === "answer") {
+              rx.answerMs = Math.round(nowMs() - offeredAt);
+              this.diagnostics();
               await pc.setRemoteDescription({ type: "answer", sdp: ev.answer });
               answered = true;
               remote.splice(0).forEach(add);
@@ -925,6 +989,9 @@ main.tablet{position:fixed;inset:0;z-index:2147483647;width:100vw;height:100vh;h
       if (run.rtcFailed) show("Video", "rtcFix", "warn");
       else if (this.rx?.live) show("Video", "live", "ok");
       else show("Video", pending);
+      for (const [field, ms] of [["Answer", this.rx?.answerMs], ["Frame", this.rx?.firstFrameMs]]) {
+        this.txt("diag" + field, Number.isFinite(ms) ? ms + " ms" : "—");
+      }
       if (!this.hasAudio) show("Audio", this.rx?.live ? missingAudio : "unchecked", this.rx?.live ? "warn" : "");
       else if (this.rx.receiving === true) show("Audio", "receiving", "ok");
       else show("Audio", this.rx.receiving === false ? "quiet" : "track");

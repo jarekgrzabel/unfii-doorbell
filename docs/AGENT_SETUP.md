@@ -1,6 +1,6 @@
 # Set up UniFi Doorbell with an assistant
 
-This guide covers **0.6.0**. For another version, check the instructions shipped with that release.
+This guide covers **0.6.1**. For another version, check the instructions shipped with that release.
 The [English guide](../README.md) and [Polish guide](../README.pl.md) also work without an assistant.
 
 ## Copy this into your assistant
@@ -48,8 +48,8 @@ the first name from the signed-in account during a call. A shared account cannot
    Verify a recent HA configuration backup before making changes. Keep the prior version, card and options private for rollback.
 2. In HACS, follow the [installation instructions](../README.md#first-installation) to add this repository as **Integration** if needed.
    Download the agreed version if missing. Skip steps 2 and 3 when that version is already running.
-3. New Python code needs a Core restart. Check for an active call and confirm restart authorization first.
-   Wait for HA, Protect and the integration to load. Recheck status before retrying any interrupted operation.
+3. If 0.6.0 is running and HACS has installed 0.6.1, wait for an idle call, reload only the UniFi Doorbell entry and refresh the clients. The card works with the 0.6.0 backend until the next scheduled restart. A pending restart in HACS is expected.
+   First installs and upgrades from earlier backends need a Core restart. Confirm restart authorization first and check for an active call. Wait for HA, Protect and the integration to load. Recheck status before retrying any interrupted operation.
 4. On first installation, add **UniFi Doorbell** in **Settings → Devices & services**.
    Select the main camera, review detected features and select its speaker for calls. Leave the speaker blank for preview and listening where available.
    If WebRTC is unavailable, retry after startup. Choose preview only if the owner accepts that limitation.
@@ -86,6 +86,7 @@ Read the saved settings back. Phone and tablet option changes apply on the next 
 
 - **Read-only check.** The authenticated HA WebSocket command `unifi_doorbell/status` reports the running version, current call and `capabilities`. Check `speaker`, `ring` and `talkback` separately. A `null` value for `microphone` means Protect did not report it. If `ready` is false, preview can still work. A true value means HA can attempt talkback. Only a user-initiated call tests the Opus/RTP session. Never start a session to probe compatibility.
 - **Dashboard.** Have the owner open **Diagnostics** on each client. Look for WebRTC, a frame rate and audio. HLS or a still image only confirms preview. See the [troubleshooting table](../README.md#diagnostics-and-first-call).
+- **Video startup.** Open the card manually to check **Card start to first video frame** in milliseconds. A labelled snapshot can appear while WebRTC connects. A fast stream may skip it. The optional HA camera preference **Preload stream** consumes resources continuously. Leave it unchanged unless the owner asks for it.
 - **Tablet.** With permission to wake it and no active call, an HA administrator can send `unifi_doorbell/tablet_test`. Confirm full screen and automatic return after 25 seconds. The preview sends no phone alerts and disables microphone and gate controls. A real ring takes priority.
 - **Audio.** Try **Listen** when the card detects a live audio track. For calls, let the owner use **Test microphone** locally for five seconds. Arrange a listener at the door before the owner taps **Talk** and **End call**. Confirm sound in both directions and that the name clears on other cards.
 - **Ring.** A real press may trigger household automations and alert every selected phone. Coordinate the test with the owner. Check the preview destination and tablet return after 45 seconds unanswered. If calls are available, verify the active speaker and return after hangup. Respect manual navigation.

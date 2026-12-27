@@ -1,5 +1,5 @@
 """Shared identifiers for the integration and its bundled card."""
 
 DOMAIN = "unifi_doorbell"
-VERSION = "0.6.0"
+VERSION = "0.6.1"
 MAX_DURATION = 120
